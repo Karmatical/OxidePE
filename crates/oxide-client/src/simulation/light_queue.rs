@@ -9,6 +9,7 @@ use crate::{
 };
 use glam::IVec3;
 use std::sync::OnceLock;
+use web_time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
@@ -154,14 +155,19 @@ pub fn drain(level: &mut impl Level) {
     }
 }
 
-/// World.updatingLighting: newest first, stopping before the `budget`th box. Returns whether
-/// any remain.
-pub fn step(level: &mut impl Level, budget: usize) -> bool {
+/// World.updatingLighting: newest first, stopping before the `budget`th box or
+/// once `limit` has passed so a burst of queued updates cannot stall a frame.
+/// Returns whether any remain.
+pub fn step(level: &mut impl Level, budget: usize, limit: Duration) -> bool {
+    let started = Instant::now();
     for _ in 1..budget {
         let Some(update) = level.light_queue().0.pop() else {
             return false;
         };
         recompute(level, update);
+        if started.elapsed() >= limit {
+            break;
+        }
     }
     !level.light_queue().0.is_empty()
 }

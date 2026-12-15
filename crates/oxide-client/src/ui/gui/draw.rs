@@ -206,15 +206,8 @@ impl Gui {
     fn draw_panorama(&self, b: &mut Builder<'_>, w: f32, h: f32) {
         // World axes: X east, Y north, Z up. Per face: outward normal,
         // texture-right axis, texture-up axis (u x v = -n: seen from inside).
-        const FACES: [[[f32; 3]; 3]; 6] = [
-            [[0., 1., 0.], [1., 0., 0.], [0., 0., 1.]],   // 0: north side
-            [[1., 0., 0.], [0., -1., 0.], [0., 0., 1.]],  // 1: east side
-            [[0., -1., 0.], [-1., 0., 0.], [0., 0., 1.]], // 2: south side
-            [[-1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],  // 3: west side
-            [[0., 0., 1.], [1., 0., 0.], [0., -1., 0.]],  // 4: sky
-            [[0., 0., -1.], [1., 0., 0.], [0., 1., 0.]],  // 5: ground
-        ];
-        let dot = |a: [f32; 3], c: [f32; 3]| a[0] * c[0] + a[1] * c[1] + a[2] * c[2];
+        // The face projection and texture layers (26..31) live in the
+        // shader's mode 56; here we only send the four corner view rays.
         let t = self.panorama_seconds();
         let yaw = t * (std::f32::consts::TAU / 120.);
         let pitch = -0.15f32; // look slightly down, as on the title screen
@@ -227,7 +220,6 @@ impl Gui {
         let aspect = (w / h.max(1.)).max(0.5);
         let tan_v = 0.9f32; // ~84 degrees across, scaled by aspect below
         let tan_h = tan_v * aspect / (16f32 / 9.).max(aspect);
-        // Ray through a screen point, and its hit on the cube faces.
         let ray = |px: f32, py: f32| {
             let nx = (px / w) * 2. - 1.;
             let ny = 1. - (py / h) * 2.;
@@ -237,67 +229,11 @@ impl Gui {
                 nx * tan_h * right[2] + ny * tan_v * up[2] + forward[2],
             ]
         };
-        let hit = |d: [f32; 3], face: usize| -> Option<(f32, [f32; 2])> {
-            let [n, u, v] = FACES[face];
-            let denom = dot(d, n);
-            if denom <= 1e-6 {
-                return None;
-            }
-            let s = 1. / denom;
-            let p = [d[0] * s, d[1] * s, d[2] * s];
-            Some((
-                s,
-                [
-                    dot(p, u) * 0.5 + 0.5,
-                    dot(p, v) * 0.5 + 0.5,
-                ],
-            ))
-        };
-        let cell = 8f32;
-        let cols = (w / cell).ceil() as usize;
-        let rows = (h / cell).ceil() as usize;
-        for r in 0..rows {
-            for c in 0..cols {
-                let x0 = (c as f32 * cell).min(w);
-                let x1 = ((c + 1) as f32 * cell).min(w);
-                let y0 = (r as f32 * cell).min(h);
-                let y1 = ((r + 1) as f32 * cell).min(h);
-                if x1 <= x0 || y1 <= y0 {
-                    continue;
-                }
-                // The nearest face the cell centre's ray meets.
-                let d = ray((x0 + x1) / 2., (y0 + y1) / 2.);
-                let mut best: Option<(usize, f32)> = None;
-                for face in 0..6 {
-                    if let Some((s, [uu, vv])) = hit(d, face)
-                        && (-0.05..=1.05).contains(&uu)
-                        && (-0.05..=1.05).contains(&vv)
-                        && best.is_none_or(|(_, bs)| s < bs)
-                    {
-                        best = Some((face, s));
-                    }
-                }
-                let Some((face, _)) = best else { continue };
-                let uv_at = |px: f32, py: f32| {
-                    let [uu, vv] = hit(ray(px, py), face).map_or([0., 0.], |(_, uv)| uv);
-                    [uu.clamp(0., 1.), 1. - vv.clamp(0., 1.)]
-                };
-                // quad() corners run bottom-left, bottom-right, top-right,
-                // top-left in GUI space.
-                b.quad(
-                    [x0, y0, x1 - x0, y1 - y0],
-                    [
-                        uv_at(x0, y1),
-                        uv_at(x1, y1),
-                        uv_at(x1, y0),
-                        uv_at(x0, y0),
-                    ],
-                    48.,
-                    26 + face as u32,
-                    [1.; 3],
-                );
-            }
-        }
+        // Quad corners run bottom-left, bottom-right, top-right, top-left.
+        b.rays(
+            [0., 0., w, h],
+            [ray(0., h), ray(w, h), ray(w, 0.), ray(0., 0.)],
+        );
     }
 
     /// The dirt, the darkened world or the death screen's red behind a screen.

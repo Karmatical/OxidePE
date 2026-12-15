@@ -806,6 +806,37 @@ impl Builder<'_> {
             [1.; 3],
         );
     }
+    /// A UI quad whose per-corner `tint` holds view rays instead of colour:
+    /// the panorama background (mode 56) projects each pixel's ray onto the
+    /// cube face in the shader. Corner order matches `quad`.
+    pub fn rays(&mut self, rect: [f32; 4], rays: [[f32; 3]; 4]) {
+        let [x, y, w, h] = rect;
+        let base = self.mesh.vertices.len() as u32;
+        for (position, ray) in [
+            [x, y + h, 0.],
+            [x + w, y + h, 0.],
+            [x + w, y, 0.],
+            [x, y, 0.],
+        ]
+        .into_iter()
+        .zip(rays)
+        {
+            self.mesh.vertices.push(Vertex {
+                #[cfg(debug_assertions)]
+                prism: Default::default(),
+                position_low: [0.; 3],
+                position: position.map(|p| p * self.scale),
+                uv: [0.; 2],
+                tint: ray,
+                shade: 1.,
+                mode: 56.,
+                tile: 0,
+            });
+        }
+        self.mesh
+            .indices
+            .extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
     pub fn solid(&mut self, rect: [f32; 4], color: [f32; 3]) {
         self.quad(rect, [[0.; 2]; 4], 8., 0, color);
     }

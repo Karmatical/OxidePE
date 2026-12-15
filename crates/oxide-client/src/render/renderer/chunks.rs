@@ -150,21 +150,35 @@ impl Renderer {
             self.water_last_tick = web_time::Instant::now();
         }
         let elapsed = self.water_last_tick.elapsed().as_millis() / 50;
-        if (self.animations && elapsed > 0) || !self.water_texture_initialized {
-            self.water_texture_initialized = true;
-            for _ in 0..elapsed.min(10) {
-                self.water_animation.advance();
-                self.lava_animation.advance();
-                self.special_animation.advance();
+        // Menus have no world geometry: the water, lava and fire sprites
+        // cannot be seen there, so skip advancing and re-uploading their
+        // atlas tiles (13 texture writes every 50 ms) until a world is drawn.
+        let world_geometry = !self.chunks.is_empty()
+            || self.index_count > 0
+            || self.water_mesh.count > 0
+            || !self.water.entries.is_empty();
+        let animate = self.animations && elapsed > 0;
+        if animate || (world_geometry && !self.water_texture_initialized) {
+            if world_geometry {
+                self.water_texture_initialized = true;
             }
-            self.water_last_tick += Duration::from_millis((elapsed * 50) as u64);
-            self.pack_animation_tick = self
-                .pack_animation_tick
-                .wrapping_add(elapsed.min(10) as u64);
+            if animate {
+                if world_geometry {
+                    for _ in 0..elapsed.min(10) {
+                        self.water_animation.advance();
+                        self.lava_animation.advance();
+                        self.special_animation.advance();
+                    }
+                }
+                self.water_last_tick += Duration::from_millis((elapsed * 50) as u64);
+                self.pack_animation_tick = self
+                    .pack_animation_tick
+                    .wrapping_add(elapsed.min(10) as u64);
+            }
             let tile_size = self.atlas_texture.width() / 16;
             let mut water = [None, None];
             let mut lava = [None, None];
-            for (tile, flow) in [
+            for &(tile, flow) in if world_geometry { &[
                 (205, false),
                 (206, true),
                 (207, true),
@@ -178,7 +192,7 @@ impl Renderer {
                 (31, false),
                 (47, false),
                 (14, false),
-            ] {
+            ][..] } else { &[] } {
                 if self
                     .pack_animations
                     .iter()

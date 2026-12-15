@@ -112,6 +112,12 @@ impl Atmosphere {
             &mut sun_and_moon,
             &crate::sky::sun_and_moon(),
         );
+        let layer = |file: &str| {
+            crate::assets::UI_FILES
+                .iter()
+                .position(|f| *f == file)
+                .unwrap() as u32
+        };
         Self {
             star_pipeline: pipeline("Stars", "vs_stars", "fs_stars", additive, true, false),
             celestial_pipeline: pipeline(
@@ -142,6 +148,9 @@ impl Atmosphere {
             fancy: true,
             height: 108.,
             angle: 0.,
+            sunrise_angle: f32::NAN,
+            sun_layer: layer("terrain/sun.png"),
+            moon_layer: layer("terrain/moon.png"),
             brightness: 0.,
             visible: 1.,
             color: [1.; 3],
@@ -171,28 +180,20 @@ impl Atmosphere {
                 .to_cols_array_2d(),
             cloud: [self.color[0], self.color[1], self.color[2], 0.8],
             stars: [self.angle, self.brightness, self.visible, 0.],
-            celestial: [
-                crate::assets::UI_FILES
-                    .iter()
-                    .position(|f| *f == "terrain/sun.png")
-                    .unwrap() as u32,
-                crate::assets::UI_FILES
-                    .iter()
-                    .position(|f| *f == "terrain/moon.png")
-                    .unwrap() as u32,
-                0,
-                0,
-            ],
+            celestial: [self.sun_layer, self.moon_layer, 0, 0],
             cloud_origin: clouds.origin,
             cloud_uv: clouds.uv,
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&data));
-        upload_mesh(
-            device,
-            queue,
-            &mut self.sunrise,
-            &crate::sky::sunrise(self.angle / std::f32::consts::TAU),
-        );
+        if self.sunrise_angle != self.angle {
+            upload_mesh(
+                device,
+                queue,
+                &mut self.sunrise,
+                &crate::sky::sunrise(self.angle / std::f32::consts::TAU),
+            );
+            self.sunrise_angle = self.angle;
+        }
         if !self.show_clouds || self.cloud_topology == Some(clouds.topology) {
             return 0;
         }

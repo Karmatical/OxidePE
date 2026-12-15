@@ -5,16 +5,18 @@ use super::*;
 impl App {
     /// One frame: advance what animates, hand the renderer this frame's geometry, and draw.
     pub(super) fn redraw(&mut self, event_loop: &ActiveEventLoop) {
-        #[cfg(target_os = "android")]
-        let redraw_started = Instant::now();
         // Keep the renderer's surface in step with the window (Android rotations).
-        if let (Some(window), Some(renderer)) = (&self.window, &mut self.renderer) {
-            let size = window.inner_size();
-            if size.width > 0 && size.height > 0
-                && renderer.size() != (size.width, size.height) {
-                renderer.resize(size.width, size.height);
-            }
+        // Query the size once: on Android every `inner_size` reaches through
+        // the native window, and the rest of the frame reused it several times.
+        let window_size = self.window.as_ref().map(|window| window.inner_size());
+        if let (Some(size), Some(renderer)) = (window_size, &mut self.renderer)
+            && size.width > 0
+            && size.height > 0
+            && renderer.size() != (size.width, size.height)
+        {
+            renderer.resize(size.width, size.height);
         }
+        let window_size = window_size.map_or((0, 0), |size| (size.width, size.height));
         let now = Instant::now();
         let interval = now.duration_since(self.last_frame);
         let dt = interval.as_secs_f32();
@@ -34,28 +36,14 @@ impl App {
         self.update_pet(now);
         self.update_emote(now, dt);
         let view = self.frame_view(now);
-        #[cfg(target_os = "android")]
-        let mut rprobe = crate::perf_probe::Probe::new();
         self.update_surroundings(&view);
-        #[cfg(target_os = "android")]
-        rprobe.mark("surround");
-        self.build_entities(&view, now);
-        #[cfg(target_os = "android")]
-        rprobe.mark("entities");
+        self.build_entities(&view, now, window_size);
         self.update_signs_and_instruments(&view, dt);
-        #[cfg(target_os = "android")]
-        rprobe.mark("signs");
         self.effects.advance(dt.min(0.1));
         self.build_particles(&view, dt);
-        #[cfg(target_os = "android")]
-        rprobe.mark("particles");
         self.build_effects(&view, now);
-        #[cfg(target_os = "android")]
-        rprobe.mark("effects");
         self.gui.minimap_access = self.multiplayer_minimap_access();
-        self.build_ui(&view, now);
-        #[cfg(target_os = "android")]
-        rprobe.mark("ui");
+        self.build_ui(&view, now, window_size);
         // The textures of the emote models this frame's meshes drew for the first time.
         if let Some(renderer) = &mut self.renderer {
             for (layer, pixels) in emote::model::layers::take_uploads() {
@@ -70,12 +58,6 @@ impl App {
             self.error = Some(error);
             event_loop.exit();
         }
-        #[cfg(target_os = "android")]
-        rprobe.mark("draw");
-        #[cfg(target_os = "android")]
-        rprobe.finish("redraw");
-        #[cfg(target_os = "android")]
-        self.android_perf_probe(dt, now, redraw_started.elapsed().as_secs_f64() * 1000.);
         if let (Some(b), Some(r)) = (&mut self.benchmark, &self.renderer) {
             b.frame(interval.as_secs_f64(), &r.stats, self.update_cpu_ms);
         }
@@ -94,64 +76,6 @@ impl App {
                 eprintln!("Frame logging stopped: {error}");
                 self.frame_log = None;
             }
-        }
-    }
-
-    /// Temporary probe: appends this frame's timings to `perf.log` in the game folder.
-    #[cfg(target_os = "android")]
-    fn android_perf_probe(&mut self, dt: f32, now: Instant, redraw_ms: f64) {
-        use std::sync::atomic::{AtomicU32, Ordering};
-        static FRAMES: AtomicU32 = AtomicU32::new(0);
-        let frame = FRAMES.fetch_add(1, Ordering::Relaxed);
-        if frame % 20 != 0 {
-            return;
-        }
-        let stats = self
-            .renderer
-            .as_ref()
-            .map_or_else(Default::default, |r| r.stats);
-        let line = format!(
-            "fps={:.1} dt={:.1} redraw={:.1} update={:.1} vis={:.2} atm={:.2} ui={:.2} uibytes={} enc={:.2} scene_enc={:.2} submit={:.2} pres={:.2} acq={:.2} chunk={:.1} ents={:.1} part={:.1} draws={} tris={} chunks={}/{} scale={:?} uploads={}\n",
-            1. / dt.max(0.0001),
-            dt * 1000.,
-            redraw_ms,
-            self.update_cpu_ms,
-            stats.visibility_ms,
-            stats.atmosphere_ms,
-            stats.ui_ms,
-            stats.ui_upload_bytes,
-            stats.encode_ms,
-            stats.scene_encode_ms,
-            stats.queue_submit_ms,
-            stats.present_ms,
-            stats.surface_acquire_ms,
-            stats.chunk_ms,
-            stats.entity_mesh_ms,
-            stats.particles_ms,
-            stats.terrain_draws,
-            stats.terrain_triangles,
-            stats.visible_chunks,
-            stats.total_chunks,
-            stats.scaled_scene_size,
-            stats.chunk_uploads,
-        );
-        let line = format!(
-            "{line}local stream={:.1} tick={:.1} ticks={} light={:.1} genw={} genm={}\n",
-            stats.local.stream_ms,
-            stats.local.tick_ms,
-            stats.local.ticks,
-            stats.local.light_ms,
-            stats.local.generated_worker.0,
-            stats.local.generated_main.0,
-        );
-        let path = crate::settings::root().join("perf.log");
-        use std::io::Write;
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
-            let _ = write!(file, "{:.3} {line}", now.elapsed().as_secs_f64());
         }
     }
 
@@ -411,7 +335,7 @@ impl App {
     }
 
     /// Entity meshes with their lightning, nameplates and shadows.
-    fn build_entities(&mut self, view: &Camera, now: Instant) {
+    fn build_entities(&mut self, view: &Camera, now: Instant, size: (u32, u32)) {
         let inventory = self
             .remote
             .as_ref()
@@ -429,7 +353,6 @@ impl App {
         if let Some(renderer) = &mut self.renderer {
             let origin = view.precise_position();
             let entity_started = Instant::now();
-            let size = self.window.as_ref().unwrap().inner_size();
             let (mut entities_mesh, visible_entities) = entities.map_or_else(
                 || (Mesh::default(), 0),
                 |entities| {
@@ -439,7 +362,7 @@ impl App {
                         self.animation_start.elapsed().as_secs_f32(),
                         terrain,
                         view,
-                        (size.width, size.height),
+                        size,
                         Some(&self.appearances),
                     )
                 },
@@ -686,20 +609,17 @@ impl App {
     }
 
     /// The menu or HUD, the minimap, chat and the container cursor.
-    fn build_ui(&mut self, view: &Camera, now: Instant) {
+    fn build_ui(&mut self, view: &Camera, now: Instant, size: (u32, u32)) {
         #[cfg(any(target_arch = "wasm32", target_os = "android"))]
-        let touch_ui = self.window.as_ref().map(|window| {
-            let size = window.inner_size();
-            self.touch_mesh((size.width, size.height))
-        });
-        let wheel_ui = self.window.as_ref().and_then(|window| {
-            let size = window.inner_size();
-            self.emote_wheel_mesh((size.width, size.height))
-        });
-        let editor_ui = self.window.as_ref().and_then(|window| {
-            let size = window.inner_size();
-            self.emote_editor_mesh(view, (size.width, size.height))
-        });
+        let touch_ui = self.window.is_some().then(|| self.touch_mesh(size));
+        let wheel_ui = self
+            .window
+            .as_ref()
+            .and_then(|_| self.emote_wheel_mesh(size));
+        let editor_ui = self
+            .window
+            .as_ref()
+            .and_then(|_| self.emote_editor_mesh(view, size));
         let inventory = self
             .remote
             .as_ref()
@@ -711,8 +631,6 @@ impl App {
             .or(self.offline.as_ref());
         if let Some(renderer) = &mut self.renderer {
             let ui_started = Instant::now();
-            let size = self.window.as_ref().unwrap().inner_size();
-            let size = (size.width, size.height);
             self.gui.sample_sensitivity_drag(self.cursor, size);
             if self.gui.screen == gui::Screen::Multiplayer {
                 self.gui.clamp_server_scroll(size);

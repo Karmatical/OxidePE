@@ -183,13 +183,10 @@ fn step(from: [f32; 2], direction: [f32; 2], targets: &[[f32; 2]]) -> Option<[f3
 
 impl App {
     pub(super) fn update_pad(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(window) = &self.window else {
-            return;
-        };
-        if self.benchmark.is_some() {
+        if self.window.is_none() || self.benchmark.is_some() {
             return;
         }
-        let (focused, size) = (window.has_focus(), window.inner_size());
+        let focused = self.window.as_ref().is_some_and(|window| window.has_focus());
         let now = Instant::now();
         if self.pad.source.poll(&mut self.pad.state) {
             self.pad.state = State::default();
@@ -220,7 +217,8 @@ impl App {
         }
         if !captured && self.pad.used && (switched || !self.pad.placed) {
             self.pad.placed = true;
-            self.move_pointer([size.width as f32 / 2., size.height as f32 / 2.]);
+            let (width, height) = self.window_size();
+            self.move_pointer([width as f32 / 2., height as f32 / 2.]);
         }
         self.pad.jump &= held & A != 0;
         if self.pad.zoom && held & RIGHT == 0 {

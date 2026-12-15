@@ -15,8 +15,6 @@ mod visuals;
 #[cfg(target_arch = "wasm32")]
 mod web;
 #[cfg(target_os = "android")]
-mod perf_probe;
-#[cfg(target_os = "android")]
 use winit::platform::android::activity::AndroidApp;
 // Weak symbols for Android < 5.0 (API < 21), where bionic lacks dl_iterate_phdr.
 // Rust's std backtrace references it; providing a weak no-op keeps the library

@@ -1803,39 +1803,41 @@ fn panorama_background_replaces_dirt() {
     use crate::settings::{MenuBackground, Setting};
     let mut gui = Gui::new(true);
     let widths = [6; 256];
-    // Classic: dirt tiles (mode 24) behind the title, no panorama cells.
+    // Classic: dirt tiles (mode 24) behind the title, no panorama quad.
     let mesh = gui.build((320, 240), [0.; 2], &widths, None);
     assert!(mesh.vertices.iter().any(|v| v.mode == 24.));
-    assert!(!mesh.vertices.iter().any(|v| (26..=31).contains(&v.tile) && v.mode == 48.));
-    // Panorama: dirt gone, cube cells on layers 26-31 all present, and
-    // every corner lands inside the screen (raycast, never off-screen).
+    assert!(!mesh.vertices.iter().any(|v| v.mode == 56.));
+    // Panorama: dirt gone, one full-screen quad whose corner tints are the
+    // view rays the shader projects onto the cube faces (layers 26-31).
     gui.options.menu_background = MenuBackground::Panorama;
     let mesh = gui.build((320, 240), [0.; 2], &widths, None);
     assert!(!mesh.vertices.iter().any(|v| v.mode == 24.), "dirt still drawn");
-    let cells: Vec<_> = mesh
-        .vertices
-        .iter()
-        .filter(|v| v.mode == 48. && (26..=31).contains(&v.tile))
-        .collect();
-    assert!(!cells.is_empty());
-    // The front face shows, and the ground (31) at the foot: looking down
-    // a little, the bottom rays pass 45 degrees and meet the floor face,
-    // while the sky face (30) needs rays above 45 degrees that this FOV
-    // and tilt never produce. Side neighbours rotate in as yaw advances.
-    for layer in [26, 31] {
-        assert!(cells.iter().any(|v| v.tile == layer), "face layer {layer} missing");
+    let quad: Vec<_> = mesh.vertices.iter().filter(|v| v.mode == 56.).collect();
+    assert_eq!(quad.len(), 4, "panorama is one quad");
+    let base = mesh.vertices.iter().position(|v| v.mode == 56.).unwrap() as u32;
+    assert!(mesh.indices.windows(6).any(|w| w == [base, base + 1, base + 2, base, base + 2, base + 3]));
+    // Corners cover the whole screen (scale 1 at 320x240).
+    let mut xs: Vec<f32> = quad.iter().map(|v| v.position[0]).collect();
+    let mut ys: Vec<f32> = quad.iter().map(|v| v.position[1]).collect();
+    xs.sort_by(f32::total_cmp);
+    ys.sort_by(f32::total_cmp);
+    assert_eq!(xs, [0., 0., 320., 320.]);
+    assert_eq!(ys, [0., 0., 240., 240.]);
+    for v in &quad {
+        let len = (v.tint[0].powi(2) + v.tint[1].powi(2) + v.tint[2].powi(2)).sqrt();
+        assert!((len - 1.55).abs() < 0.6, "ray direction out of range: {len}");
     }
-    for v in &cells {
-        assert!((0. ..=320.).contains(&v.position[0]), "off-screen x {}", v.position[0]);
-        assert!((0. ..=240.).contains(&v.position[1]), "off-screen y {}", v.position[1]);
-        assert!(v.uv.iter().all(|c| (0. ..=1.).contains(c)), "uv out of range");
-    }
+    // Bottom rays look below the horizon, so the floor face shows at the foot.
+    let bottom: Vec<_> = quad.iter().filter(|v| v.position[1] == 240.).collect();
+    assert!(bottom.iter().all(|v| v.tint[2] < 0.));
+    let top: Vec<_> = quad.iter().filter(|v| v.position[1] == 0.).collect();
+    assert!(top.iter().all(|v| v.tint[2] > 0.));
     // Over a joined world the panorama must not show: the pause menu keeps
     // its darkened-world background instead.
     gui.screen = Screen::Pause;
     gui.options_parent = Screen::Main;
     let mesh = gui.build((320, 240), [0.; 2], &widths, None);
-    assert!(!mesh.vertices.iter().any(|v| (26..=31).contains(&v.tile) && v.mode == 48.));
+    assert!(!mesh.vertices.iter().any(|v| v.mode == 56.));
     // The setting cycles Classic -> Panorama and is labelled as asked for.
     let mut settings = crate::settings::Settings::default();
     assert_eq!(settings.label(Setting::MenuBackground), "Background: Classic");

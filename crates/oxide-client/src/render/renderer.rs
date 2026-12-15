@@ -781,15 +781,21 @@ impl Renderer {
             crate::lighting::celestial_angle(time, lighting.dimension) * std::f32::consts::TAU;
         self.atmosphere.brightness = crate::sky::star_brightness(time, rain);
         self.atmosphere.visible = 1. - rain;
-        let rain_mesh = crate::weather::build_precipitation(
-            terrain,
-            position.as_dvec3(),
-            self.atmosphere.started.elapsed().as_secs_f64() * 20.,
-            rain,
-            lighting.fancy,
-            false,
-        );
-        upload_mesh(&self.device, &self.queue, &mut self.rain_mesh, &rain_mesh);
+        // Clear weather has no precipitation to build or upload; the mesh
+        // builder still walks every nearby column even for zero strength.
+        if rain > 0. && lighting.dimension == 0 {
+            let rain_mesh = crate::weather::build_precipitation(
+                terrain,
+                position.as_dvec3(),
+                self.atmosphere.started.elapsed().as_secs_f64() * 20.,
+                rain,
+                lighting.fancy,
+                false,
+            );
+            upload_mesh(&self.device, &self.queue, &mut self.rain_mesh, &rain_mesh);
+        } else if self.rain_mesh.count > 0 {
+            self.rain_mesh.count = 0;
+        }
         self.hand_brightness = terrain.brightness(position.floor().as_ivec3(), 0);
     }
 
@@ -1183,6 +1189,12 @@ struct Atmosphere {
     fancy: bool,
     height: f32,
     angle: f32,
+    /// Angle of the sunrise fan currently in `sunrise`, so an unchanging
+    /// sky (the menus keep a fixed time) does not rebuild and re-upload it
+    /// every frame.
+    sunrise_angle: f32,
+    sun_layer: u32,
+    moon_layer: u32,
     brightness: f32,
     /// 1 - rain: the sun and moon alpha.
     visible: f32,

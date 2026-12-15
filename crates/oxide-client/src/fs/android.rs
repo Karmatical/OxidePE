@@ -127,8 +127,9 @@ pub fn android_app() -> Option<winit::platform::android::activity::AndroidApp> {
 
 /// Whether the immersive-hide JNI has been applied since the window was last created.
 static SYSTEM_UI_HIDDEN: AtomicBool = AtomicBool::new(false);
-/// When it was last applied, so re-applying stays a rare safety net instead of per-frame churn.
-static SYSTEM_UI_LAST: Mutex<Option<Instant>> = Mutex::new(None);
+/// When the decor's system-ui visibility was last checked, so the safety net
+/// polls once a second instead of attaching to the JVM on every frame.
+static SYSTEM_UI_POLLED: Mutex<Option<Instant>> = Mutex::new(None);
 /// While the soft keyboard is up the periodic check stands down: showing the
 /// IME resets the decor visibility on its own (the bars come back over the
 /// keyboard, which is normal), and re-applying flags under it stalls input
@@ -179,13 +180,19 @@ pub fn hide_system_ui_if_stale() {
     {
         return;
     }
-    let stale = SYSTEM_UI_LAST
+    let stale = SYSTEM_UI_POLLED
         .lock()
         .ok()
         .and_then(|g| *g)
         .is_none_or(|last| last.elapsed() >= std::time::Duration::from_secs(1));
     if !stale {
         return;
+    }
+    // Stamp the check itself, not just an applied hide: while the bars stay
+    // hidden nothing calls hide_system_ui, and without this the JNI query ran
+    // on every wake of the event loop after the first second.
+    if let Ok(mut last) = SYSTEM_UI_POLLED.lock() {
+        *last = Some(Instant::now());
     }
     if system_ui_visible() {
         SYSTEM_UI_HIDDEN.store(false, Ordering::SeqCst);
@@ -261,9 +268,6 @@ pub fn hide_system_ui() {
     // window exists, and a failed early call must not block every later one.
     app.set_window_flags(WindowManagerFlags::FULLSCREEN, WindowManagerFlags::FORCE_NOT_FULLSCREEN);
     SYSTEM_UI_HIDDEN.store(true, Ordering::SeqCst);
-    if let Ok(mut last) = SYSTEM_UI_LAST.lock() {
-        *last = Some(Instant::now());
-    }
 
     // JNI: setSystemUiVisibility with immersive sticky flags.
     let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) };
@@ -311,6 +315,26 @@ pub fn soft_input_shown() -> bool {
 /// game's frame loop, and only while its chat is open; it reads the
 /// current inset, it does not resize anything.
 pub fn soft_input_height() -> u32 {
+    // The chat polls this every frame while it is open. Crossing JNI for the
+    // inset at 60 Hz costs more than the keyboard animation needs, so reuse
+    // the last answer for 50 ms; showing or hiding the IME is still noticed
+    // within a few frames.
+    static CACHE: Mutex<Option<(Instant, u32)>> = Mutex::new(None);
+    if let Ok(mut cache) = CACHE.lock() {
+        if let Some((at, height)) = *cache
+            && at.elapsed() < std::time::Duration::from_millis(50)
+        {
+            return height;
+        }
+        let height = query_soft_input_height();
+        *cache = Some((Instant::now(), height));
+        height
+    } else {
+        query_soft_input_height()
+    }
+}
+
+fn query_soft_input_height() -> u32 {
     let Some(app) = android_app() else { return 0; };
     let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) };
     let Ok(result) = vm.attach_current_thread(|env| -> Result<i32, jni::errors::Error> {

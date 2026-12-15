@@ -494,14 +494,27 @@ impl Renderer {
         false
     }
 
+    /// wgpu's `write_buffer` keeps its temporary staging allocations until the
+    /// next submit. A frame that cannot acquire the surface never submits, so
+    /// flush the pending uploads here or they pile up in RAM while occluded or
+    /// presenting times out.
+    fn flush_pending_uploads(&self) {
+        let encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Flush pending uploads"),
+            });
+        self.queue.submit([encoder.finish()]);
+    }
+
     pub fn draw(&mut self, camera: &Camera, log_timings: bool) -> Result<()> {
         self.stats.scene_encode_ms = 0.;
         self.stats.queue_submit_ms = 0.;
         self.stats.encode_ms = 0.;
         self.stats.present_ms = 0.;
-        self.update_water(camera);
-        self.update_camera(camera);
-        let Some(surface) = &self.surface else {
+        let Some(surface) = self.surface.as_ref() else {
+            // The app already uploaded this frame's dynamic meshes.
+            self.flush_pending_uploads();
             return Ok(());
         };
         let acquire_started = web_time::Instant::now();
@@ -511,10 +524,14 @@ impl Renderer {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                self.flush_pending_uploads();
                 return Ok(());
             }
             wgpu::CurrentSurfaceTexture::Outdated => {
-                surface.configure(&self.device, self.config.as_ref().unwrap());
+                if let Some(surface) = &self.surface {
+                    surface.configure(&self.device, self.config.as_ref().unwrap());
+                }
+                self.flush_pending_uploads();
                 return Ok(());
             }
             wgpu::CurrentSurfaceTexture::Lost => {
@@ -522,14 +539,18 @@ impl Renderer {
                     self.instance
                         .create_surface(self.window.as_ref().unwrap().clone())?,
                 );
-                self.surface
-                    .as_ref()
-                    .unwrap()
-                    .configure(&self.device, self.config.as_ref().unwrap());
+                if let Some(surface) = &self.surface {
+                    surface.configure(&self.device, self.config.as_ref().unwrap());
+                }
+                self.flush_pending_uploads();
                 return Ok(());
             }
             wgpu::CurrentSurfaceTexture::Validation => bail!("GPU surface validation failed"),
         };
+        // Only touch the GPU once a frame is actually going to be presented:
+        // the atmosphere, water animation and camera uniforms all upload.
+        self.update_water(camera);
+        self.update_camera(camera);
         let encode_started = web_time::Instant::now();
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
             format: Some(self.format),
@@ -554,7 +575,9 @@ impl Renderer {
         self.queue.present(frame);
         self.stats.present_ms = present_started.elapsed().as_secs_f64() * 1000.;
         if suboptimal {
-            surface.configure(&self.device, self.config.as_ref().unwrap());
+            if let Some(surface) = &self.surface {
+                surface.configure(&self.device, self.config.as_ref().unwrap());
+            }
         }
         if self
             .startup

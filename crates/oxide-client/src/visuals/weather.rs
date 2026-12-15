@@ -29,16 +29,32 @@ pub fn rainy_column(terrain: &Terrain, x: i32, z: i32) -> bool {
     rains(t, h)
 }
 
+/// Block ids that stop rain: liquids and solid blocks, as a lookup table.
+fn blockers() -> &'static [bool; 256] {
+    static TABLE: std::sync::OnceLock<[bool; 256]> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        std::array::from_fn(|id| {
+            let id = id as u8;
+            matches!(id, 8..=11) || crate::registry::block(id).is_some_and(|b| b.solid)
+        })
+    })
+}
+
 /// First air block above solid material or liquid. Unloaded columns have no weather.
 pub fn surface(terrain: &Terrain, x: i32, z: i32) -> Option<i32> {
     let chunk = terrain.chunks.get(&(x.div_euclid(16), z.div_euclid(16)))?;
-    for y in (1..128).rev() {
-        let (id, _) = chunk.get_block(IVec3::new(x, y, z));
-        if matches!(id, 8..=11) || crate::registry::block(id).is_some_and(|b| b.solid) {
-            return Some(y + 1);
-        }
-    }
-    Some(-1)
+    // Columns are stored contiguously with y increasing, so scan the column
+    // slice from the top instead of indexing a block at a time: this runs for
+    // every column around the camera on every rainy frame.
+    let start = ((x.rem_euclid(16) * 16 + z.rem_euclid(16)) * 128) as usize;
+    let column = &chunk.block[start..start + 128];
+    let blockers = blockers();
+    Some(
+        column[1..]
+            .iter()
+            .rposition(|&id| blockers[usize::from(id)])
+            .map_or(-1, |i| i as i32 + 2),
+    )
 }
 fn seed(x: i32, z: i32) -> i32 {
     x.wrapping_mul(x)

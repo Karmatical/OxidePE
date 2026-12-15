@@ -461,6 +461,64 @@ fn surface_color(in: VertexOut) -> vec4<f32> {
         color=textureSampleLevel(ui_textures,atlas_sampler,in.uv_sd.xy,i32(in.tile)+1,0.0);
         if color.a<0.1 {discard;}
         return vec4(color.rgb*in.tint_hurt.xyz*in.uv_sd.z,color.a*in.uv_sd.z);
+    } else if m == 56 {
+        // The rotating menu panorama as one screen quad: tint_hurt.xyz is
+        // the view ray through this pixel. It leaves the unit cube through
+        // whichever axis is largest; each of the six faces has its own
+        // 0..1 projection and texture layer (26..31), sampled as one array
+        // layer instead of drawing a grid of coloured cells on the CPU.
+        let d = in.tint_hurt.xyz;
+        let ax = abs(d.x);
+        let ay = abs(d.y);
+        let az = abs(d.z);
+        var p = vec3<f32>(0.0, 0.0, 0.0);
+        var u = 0.0;
+        var v = 0.0;
+        var layer: i32 = 26;
+        if ax >= ay && ax >= az {
+            p = d / max(ax, 1e-6);
+            if d.x >= 0.0 {
+                // East side.
+                u = -p.y * 0.5 + 0.5;
+                v = p.z * 0.5 + 0.5;
+                layer = 27;
+            } else {
+                // West side.
+                u = p.y * 0.5 + 0.5;
+                v = p.z * 0.5 + 0.5;
+                layer = 29;
+            }
+        } else if ay >= az {
+            p = d / max(ay, 1e-6);
+            if d.y >= 0.0 {
+                // North side.
+                u = p.x * 0.5 + 0.5;
+                v = p.z * 0.5 + 0.5;
+                layer = 26;
+            } else {
+                // South side.
+                u = -p.x * 0.5 + 0.5;
+                v = p.z * 0.5 + 0.5;
+                layer = 28;
+            }
+        } else {
+            p = d / max(az, 1e-6);
+            if d.z >= 0.0 {
+                // Sky (top).
+                u = p.x * 0.5 + 0.5;
+                v = -p.y * 0.5 + 0.5;
+                layer = 30;
+            } else {
+                // Ground (bottom).
+                u = p.x * 0.5 + 0.5;
+                v = p.y * 0.5 + 0.5;
+                layer = 31;
+            }
+        }
+        let uv = vec2<f32>(clamp(u, 0.0, 1.0), 1.0 - clamp(v, 0.0, 1.0));
+        color = textureSampleLevel(ui_textures, atlas_sampler, uv, layer + 1, 0.0);
+        if color.a < 0.1 { discard; }
+        return vec4(color.rgb, color.a);
     } else if m >= 20 && m != 48 {
         // GUI sprites: the dirt background (24), borders, icons and the logo halves.
         // Anything at or past 49 is caught above or by the m>=64 hurt shift.
