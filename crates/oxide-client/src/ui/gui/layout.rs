@@ -17,12 +17,6 @@ pub(super) fn buttons(gui: &Gui, w: f32, h: f32) -> Vec<Button> {
             action,
         })
     };
-    #[cfg(debug_assertions)]
-    if screen == Screen::Shaders {
-        options_nav_buttons(gui, &mut add, w, h);
-        options_panel_buttons(gui, &mut add, w, h);
-        return b;
-    }
     if gui.pending_link.is_some() {
         add(
             [w / 2. - 104., h / 2. + 30., 100., 20.],
@@ -65,8 +59,9 @@ pub(super) fn buttons(gui: &Gui, w: f32, h: f32) -> Vec<Button> {
         ),
         Screen::Sleep => add([x, h - 40., 200., 20.], "Leave Bed", true, Action::LeaveBed),
         Screen::Death => death_buttons(&mut add, w, h),
+        // The tall back-to-title row stays under Respawn's old spot.
         Screen::Respawning => add(
-            [x, h / 4. + 96., 200., 20.],
+            [x, h / 4. + 72. + 32. + 4., 200., 32.],
             "Title menu",
             true,
             Action::Main,
@@ -117,7 +112,6 @@ pub(super) fn buttons(gui: &Gui, w: f32, h: f32) -> Vec<Button> {
         Screen::ItemsTabs => item_tabs_buttons(gui, &mut add, w, h),
         // GuiSelectWorld.initButtons.
         Screen::Singleplayer => world_list_buttons(gui, &mut add, w, h),
-        Screen::TexturePacks => texture_packs_buttons(&mut add, w, h),
         // GuiCreateWorld and GuiRenameWorld: the first button wants a name.
         Screen::CreateWorld | Screen::RenameWorld => world_form_buttons(gui, &mut add, w, h),
         // GuiYesNo's two GuiSmallButtons.
@@ -137,28 +131,39 @@ pub(super) fn buttons(gui: &Gui, w: f32, h: f32) -> Vec<Button> {
     b
 }
 
+/// The three big touch quads across the title screen, from `touchgui.png`:
+/// hover cells at x 0, idle cells at x 75, each 74 by 75; the rows are
+/// config (y 26), start (y 101) and join (y 176), left to right.
+/// The touch quads' atlas is the last appended layer of `UiAssets`: the
+/// 24 pack files occupy 0..24, the built-in Oxide logo is appended after
+/// them (23 would be `oxidela/touchgui.png` in the pack list, but the
+/// default layers push the logo at 24 and touchgui at 25). Sampling
+/// layer 26 would run past the array.
+pub(super) const TOUCH_GUI_LAYER: u32 = 25;
+/// `(hover_y, idle_y)` in the atlas for Join, Start and Options.
+pub(super) const MAIN_MENU_CELLS: [(f32, f32); 3] =
+    [(176., 176.), (101., 101.), (26., 26.)];
+
 fn main_menu_buttons(add: &mut Add<'_>, w: f32, h: f32) {
-    let x = w / 2. - 100.;
-    let y = h / 4. + 48.;
-    add(
-        [x, y, 200., 24.],
-        "Singleplayer",
-        true,
-        Action::Singleplayer,
+    let (labels, actions) = (
+        ["Join Game", "Start Game", "Options"],
+        [Action::Multiplayer, Action::Singleplayer, Action::Options],
     );
-    add(
-        [x, y + 28., 200., 24.],
-        "Multiplayer",
-        true,
-        Action::Multiplayer,
-    );
-    add(
-        [x, y + 56., 200., 24.],
-        "Texture Packs",
-        true,
-        Action::TexturePacks,
-    );
-    add([x, y + 84., 200., 24.], "Options...", true, Action::Options);
+    // Each cell is 74 wide by 75 tall in the atlas; the quad height is the
+    // cell height so the source rect never samples into the next row.
+    let (size_w, size_h) = (74., 75.);
+    let gap = 8.;
+    let total = size_w * 3. + gap * 2.;
+    let left = (w - total) / 2.;
+    let top = (h / 4. + 48.).max(120.);
+    for (i, (label, action)) in labels.into_iter().zip(actions).enumerate() {
+        add(
+            [left + i as f32 * (size_w + gap), top, size_w, size_h],
+            label,
+            true,
+            action,
+        );
+    }
 }
 
 fn credits_buttons(add: &mut Add<'_>, w: f32, h: f32) {
@@ -173,12 +178,16 @@ fn credits_buttons(add: &mut Add<'_>, w: f32, h: f32) {
             "AlphaPlace-Official",
             "https://github.com/AlphaPlace-Official",
         ),
+        (
+            "Oxide Legacy Android Port by Karmatical",
+            "https://github.com/Karmatical/OxideLA",
+        ),
     ]
     .into_iter()
     .enumerate()
     {
         add(
-            [x - 122., 43. + row as f32 * 29., 244., 25.],
+            [x - 145., 41. + row as f32 * 24., 290., 22.],
             label,
             true,
             Action::OpenCredit(url),
@@ -186,7 +195,7 @@ fn credits_buttons(add: &mut Add<'_>, w: f32, h: f32) {
     }
     // Below the contributors, with the other third-party credits; wider, for its long URL.
     add(
-        [x - 145., 132., 290., 25.],
+        [x - 145., 141., 290., 22.],
         "Legacypack by nSpace",
         true,
         Action::OpenCredit("https://modrinth.com/resourcepack/legacypack"),
@@ -378,14 +387,16 @@ fn direct_connect_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
 
 fn death_buttons(add: &mut Add<'_>, w: f32, h: f32) {
     let x = w / 2. - 100.;
+    // Respawn on top, back-to-title under it, both taller than the usual
+    // button so they are easy to hit on small screens.
     add(
-        [x, h / 4. + 72., 200., 20.],
+        [x, h / 4. + 72., 200., 32.],
         "Respawn",
         true,
         Action::Respawn,
     );
     add(
-        [x, h / 4. + 96., 200., 20.],
+        [x, h / 4. + 72. + 32. + 4., 200., 32.],
         "Title menu",
         true,
         Action::Main,
@@ -418,7 +429,7 @@ fn pause_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
         [x + 102., y + 96., 98., 20.],
         "Texture Packs...",
         true,
-        Action::TexturePacks,
+        Action::OptionsTab(TEXTURE_PACKS_TAB),
     );
     add(
         [x, y + 120., 200., 20.],
@@ -432,8 +443,8 @@ fn pause_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
     );
 }
 
-/// The controls the layout editor moves, in its order: six buttons, then the stick.
-pub(super) const EDITOR_CONTROLS: [&str; 7] = [
+/// The controls the layout editor moves, in its order: the seven buttons, then the stick.
+pub(super) const EDITOR_CONTROLS: [&str; 8] = [
     "Jump",
     "Sneak",
     "Mine",
@@ -441,14 +452,15 @@ pub(super) const EDITOR_CONTROLS: [&str; 7] = [
     "Inventory",
     "Pause",
     "Walk",
+    "Chat",
 ];
 
 /// Where the touch controls sit in the layout editor, in GUI pixels. It uses the
 /// same units as the game's GUI-scaled layout, so saved offsets line up.
 pub(super) fn editor_rects(
     (width, height): (f32, f32),
-    offsets: &[[f32; 2]; 7],
-) -> [[f32; 4]; 7] {
+    offsets: &[[f32; 2]; 8],
+) -> [[f32; 4]; 8] {
     let (edge, size, gap) = (16., 64., 12.);
     let (top, floor) = ([104., 36.], height - 50.);
     let (right, inner) = (width - edge - size, width - edge - 2. * size - gap);
@@ -461,12 +473,37 @@ pub(super) fn editor_rects(
         [edge, edge, top[0], top[1]],
         // The stick: a ring around the place the thumb starts from.
         [edge, floor - 128., 128., 128.],
+        // Chat, after the walk stick so saved layouts keep their places.
+        [edge + 2. * (top[0] + gap), edge, 64., top[1]],
     ];
     for (rect, offset) in rects.iter_mut().zip(offsets) {
         rect[0] += offset[0];
         rect[1] += offset[1];
     }
     rects
+}
+
+/// Touch chat's top row: Cancel at the top-left, Write/Send at the
+/// top-right corner, on the same line. Both sit above the keyboard's
+/// reach. While the player is writing, the typed line goes under them;
+/// otherwise it rests at the foot of the screen (see `chat_field`).
+pub(super) fn chat_cancel(_w: f32, _h: f32) -> [f32; 4] {
+    [8., 8., 64., 24.]
+}
+
+pub(super) fn chat_write(w: f32, _h: f32) -> [f32; 4] {
+    [w - 72., 8., 64., 24.]
+}
+
+/// The line the player types on: under the Cancel/Write row while writing
+/// (touch), at the foot of the screen otherwise. Its rectangle matches
+/// the translucent strip `draw_chat_input` paints.
+pub(super) fn chat_field(gui: &Gui, w: f32, h: f32) -> [f32; 4] {
+    if gui.touch && gui.chat_writing {
+        [2., 36., w - 4., 12.]
+    } else {
+        [2., h - 14., w - 4., 12.]
+    }
 }
 
 /// The left column of the Options screen: the title, a button per category and Done.
@@ -482,14 +519,43 @@ pub(super) fn options_panel(w: f32, h: f32) -> [f32; 4] {
     [left, y, w - left - 6., height]
 }
 
-/// How many setting rows fit under the panel's header.
+/// Taller rows than the rest of the menus, for thumbs on small screens:
+/// 28px buttons on a 32px pitch, leaving a 4px gap between rows.
+pub(super) const OPTIONS_ROW_PITCH: f32 = 32.;
+pub(super) const OPTIONS_ROW_HEIGHT: f32 = 28.;
+/// Height of the `< last | page | next >` strip at the panel's foot.
+pub(super) const OPTIONS_FOOTER_HEIGHT: f32 = 24.;
+/// The gap kept between the last row and the page buttons.
+pub(super) const OPTIONS_FOOTER_GAP: f32 = 6.;
+
+/// How many setting rows fit under the panel's header, above the page buttons.
 pub(super) fn options_visible_rows(h: f32) -> usize {
-    ((h - 12. - 30. - 6.) / 24.).floor().max(1.) as usize
+    let area = h - 12. - 30. - OPTIONS_FOOTER_GAP - OPTIONS_FOOTER_HEIGHT - 6.;
+    ((area / OPTIONS_ROW_PITCH).floor() as usize).max(1)
+}
+
+/// How many pages the panel's rows need at this height (at least one).
+pub(super) fn options_page_count(gui: &Gui, h: f32) -> usize {
+    let pages = options_row_count(gui).div_ceil(options_visible_rows(h).max(1));
+    pages.max(1)
+}
+
+/// The page the panel shows, clamped to the pages that exist at this height:
+/// resizing to a shorter window can leave the stored page past the end.
+pub(super) fn options_current_page(gui: &Gui, h: f32) -> usize {
+    gui.options_page.min(options_page_count(gui, h) - 1)
+}
+
+/// First row of the page the panel shows.
+pub(super) fn options_page_start(gui: &Gui, h: f32) -> usize {
+    options_current_page(gui, h) * options_visible_rows(h)
 }
 
 /// How many category buttons fit in the left column.
 pub(super) fn options_nav_visible(h: f32) -> usize {
-    ((h - 12. - 30. - 30.) / 27.).floor().max(1.) as usize
+    // Seven categories now (Texture Packs is last): tighten the pitch so
+    // they still fit at the minimum height instead of scrolling.
+    ((h - 12. - 30. - 25.) / 24.).floor().max(1.) as usize
 }
 
 /// Every row the right-hand panel offers, before scrolling.
@@ -511,23 +577,6 @@ fn options_rows(gui: &Gui) -> Vec<(String, Action)> {
             }
             add_setting(&mut rows, gui, Setting::GraphicsQuality);
         }
-        #[cfg(debug_assertions)]
-        Screen::Shaders => {
-            let menu = &gui.debug_shaders;
-            for (index, entry) in menu.entries.iter().enumerate() {
-                let label = if entry.name.chars().count() > 32 {
-                    format!("{}...", entry.name.chars().take(29).collect::<String>())
-                } else {
-                    entry.name.clone()
-                };
-                rows.push((label, Action::ShaderSelect(index)));
-            }
-            rows.push(("Off".into(), Action::ShaderOff));
-            rows.push(("Reload".into(), Action::ShaderReload));
-            rows.push(("< Previous page".into(), Action::ShaderPage(false)));
-            rows.push(("Next page >".into(), Action::ShaderPage(true)));
-            rows.push(("Refresh".into(), Action::ShaderRefresh));
-        }
         Screen::Options => match gui.options_tab {
             GENERAL_TAB => {
                 add_setting(&mut rows, gui, Setting::Difficulty);
@@ -546,8 +595,6 @@ fn options_rows(gui: &Gui) -> Vec<(String, Action)> {
                 add_setting(&mut rows, gui, Setting::HandFov);
                 add_setting(&mut rows, gui, Setting::Brightness);
                 rows.push(("Performance...".into(), Action::Performance));
-                #[cfg(debug_assertions)]
-                rows.push(("Shaders...".into(), Action::Shaders));
                 add_setting(&mut rows, gui, Setting::SmoothZoom);
                 add_setting(&mut rows, gui, Setting::Graphics);
                 add_setting(&mut rows, gui, Setting::RenderDistance);
@@ -555,6 +602,7 @@ fn options_rows(gui: &Gui) -> Vec<(String, Action)> {
                 add_setting(&mut rows, gui, Setting::Anaglyph);
                 add_setting(&mut rows, gui, Setting::ViewBobbing);
                 add_setting(&mut rows, gui, Setting::InvertScreen);
+                add_setting(&mut rows, gui, Setting::MenuBackground);
             }
             OXIDE_TAB => {
                 for setting in Setting::OXIDE {
@@ -565,6 +613,9 @@ fn options_rows(gui: &Gui) -> Vec<(String, Action)> {
                 rows.push(("HowManyItems...".into(), Action::ItemsSettings));
                 rows.push(("Credits...".into(), Action::Credits));
                 rows.push(("Pet Name...".into(), Action::EditPetName));
+            }
+            TEXTURE_PACKS_TAB => {
+                // No rows of its own: the pack list fills the panel instead.
             }
             _ => {
                 for setting in Setting::MULTIPLAYER {
@@ -598,14 +649,18 @@ fn options_nav_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
     let start = gui
         .options_nav_scroll
         .min(OPTIONS_TABS.len().saturating_sub(visible));
+    // Squeeze the column so every category fits above Done (at seven tabs,
+    // the minimum height leaves no room for the old 27px pitch).
+    let fitted = ((height - 30. - 30.) / visible.max(1) as f32).min(tab_height + gap);
+    let tab_h = (fitted - 3.).max(18.);
     for (row, (index, label)) in OPTIONS_TABS.iter().enumerate().skip(start).take(visible).enumerate()
     {
         add(
             [
                 x + 4.,
-                y + 30. + row as f32 * (tab_height + gap),
+                y + 30. + row as f32 * fitted,
                 width - 8.,
-                tab_height,
+                tab_h,
             ],
             label,
             true,
@@ -635,24 +690,63 @@ fn options_panel_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
     if !matches!(gui.screen, Screen::Options) {
         options_back_button(add, w, h);
     }
-    let [x, y, width, _] = options_panel(w, h);
+    if gui.screen == Screen::Options && gui.options_tab == TEXTURE_PACKS_TAB {
+        // The last category holds the texture-pack list itself, with Done at
+        // the panel foot applying the selected pack.
+        let [x, y, width, height] = options_panel(w, h);
+        add(
+            [x + 6., y + height - 30., width - 12., 24.],
+            "Done",
+            true,
+            Action::PackDone,
+        );
+        return;
+    }
+    let [x, y, width, height] = options_panel(w, h);
     let rows = options_rows(gui);
     let visible = options_visible_rows(h);
-    let start = gui.options_scroll.min(rows.len().saturating_sub(visible));
-    #[cfg(debug_assertions)]
-    let shaders_busy = gui.screen.is_shaders() && gui.debug_shaders.busy();
-    #[cfg(not(debug_assertions))]
-    let shaders_busy = false;
+    let page = options_current_page(gui, h);
+    let pages = options_page_count(gui, h);
+    let start = page * visible;
+    
     for (row, (label, action)) in rows.iter().skip(start).take(visible).enumerate() {
         let enabled = !matches!(action, Action::ClearAppearanceCache if gui.appearance_cache_busy)
-            && !shaders_busy;
+;
         add(
-            [x + 6., y + 30. + row as f32 * 24., width - 12., 20.],
+            [
+                x + 6.,
+                y + 30. + row as f32 * OPTIONS_ROW_PITCH,
+                width - 12.,
+                OPTIONS_ROW_HEIGHT,
+            ],
             label,
             enabled,
             *action,
         );
     }
+    // The page strip across the panel's foot, a small gap under the last row:
+    // `< last`, the page (shown, not a button), then `next >`.
+    let footer_y = y + height - 6. - OPTIONS_FOOTER_HEIGHT;
+    // The page label sits between them; on a narrow panel the buttons shrink
+    // toward 56px so they never meet. Even at the minimum the label gets
+    // the space left over (width 206 at 320px: 136px for label and gaps).
+    let button_width = ((width - 12. - 68.) / 2.).clamp(56., 150.);
+    let last_x = x + 6.;
+    let next_x = x + width - 6. - button_width;
+    add(
+        [last_x, footer_y, button_width, OPTIONS_FOOTER_HEIGHT],
+        "< last",
+        page > 0,
+        Action::OptionsPage(false),
+    );
+    add(
+        [next_x, footer_y, button_width, OPTIONS_FOOTER_HEIGHT],
+        "next >",
+        page + 1 < pages,
+        Action::OptionsPage(true),
+    );
+    // The page count between them is drawn as a plain label by
+    // `draw_options_frame`; `buttons` only carries presses.
 }
 
 fn touch_layout_buttons(add: &mut Add<'_>, w: f32, h: f32) {
@@ -686,12 +780,15 @@ fn settings_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
         Screen::Performance => performance_grid_top(h),
         _ => h / 6.,
     };
+    // The Video grid is the fullest (13 settings + Performance in 2x7);
+    // tighten its pitch a touch so Background and Done still fit at 240px.
+    let pitch = if screen == Screen::VideoSettings { 22. } else { 24. };
     for (i, setting) in settings.iter().enumerate() {
         // Performance... takes the second slider row's right cell, under
         // Playermodel FOV.
         if screen == Screen::VideoSettings && i == 3 {
             add(
-                [w / 2. + 5., top + 24., 150., 20.],
+                [w / 2. + 5., top + pitch, 150., 20.],
                 "Performance...",
                 true,
                 Action::Performance,
@@ -717,7 +814,7 @@ fn settings_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
         add(
             [
                 center - 155. + column as f32 * 160.,
-                top + row * 24.,
+                top + row * pitch,
                 150.,
                 20.,
             ],
@@ -740,6 +837,9 @@ fn settings_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
         );
     }
     let mut done_y = h - 40.;
+    if screen == Screen::VideoSettings {
+        done_y = h - 32.;
+    }
     if screen == Screen::Options {
         add(
             [w / 2. - 155., h / 6. + 96., 150., 20.],
@@ -766,17 +866,15 @@ fn settings_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
             Action::MultiplayerSettings,
         );
     } else if screen == Screen::VideoSettings {
-        // The row above Done: the debug-only button on the left, the
-        // renderer notices on the right.
-        let next_row = top + (settings.len() + 1).div_ceil(2) as f32 * 24.;
-        #[cfg(debug_assertions)]
+        // The row above Done, in the cell the removed Shaders button used:
+        // Background on the left; the renderer notices drawn beside Done
+        // sit in the row above. Done drops one row so the two clear.
         add(
-            [w / 2. - 155., next_row, 150., 20.],
-            "Shaders...",
+            [w / 2. - 155., top + (settings.len() + 1).div_ceil(2) as f32 * pitch + 4., 150., 20.],
+            &gui.options.label(crate::settings::Setting::MenuBackground),
             true,
-            Action::Shaders,
+            Action::Change(crate::settings::Setting::MenuBackground),
         );
-        done_y = done_y.max(next_row + 24.);
     }
     if screen == Screen::OxideSettings {
         add(
@@ -1057,15 +1155,6 @@ fn world_list_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
     );
 }
 
-fn texture_packs_buttons(add: &mut Add<'_>, w: f32, h: f32) {
-    let middle = (w / 2.).floor();
-    add(
-        [middle - 154., h - 48., 310., 24.],
-        "Done",
-        true,
-        Action::PackDone,
-    );
-}
 
 /// Nothing here leads into the game: only a texture pack (or the download) lets it continue.
 fn missing_textures_buttons(add: &mut Add<'_>, w: f32, h: f32) {

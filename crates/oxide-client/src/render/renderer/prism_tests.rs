@@ -335,7 +335,8 @@ fn debug_shader_graph_runs_all_stages() -> Result<()> {
         &Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../.local/screenshots/prism/debug-video-settings.png"),
     )?;
-    gui.screen = crate::gui::Screen::Shaders;
+    // The debug Shaders option was removed from the menus; the loader itself
+    // is still exercised here without a screen of its own.
     gui.debug_shaders.refresh()?;
     gui.debug_shaders.notice = "Select a ZIP, WGSL artifact or pipeline bundle".into();
     let mesh = gui.build((640, 480), [-1., -1.], &atlas.ui.glyph_widths, None);

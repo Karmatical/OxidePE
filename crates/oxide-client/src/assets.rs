@@ -28,7 +28,7 @@ pub struct Atlas {
     pub missing_textures: bool,
 }
 
-pub(crate) const UI_FILES: [&str; 23] = [
+pub(crate) const UI_FILES: [&str; 24] = [
     "gui/gui.png",
     "gui/icons.png",
     "gui/items.png",
@@ -52,6 +52,17 @@ pub(crate) const UI_FILES: [&str; 23] = [
     "gui/slot.png",
     "misc/vignette.png",
     "misc/pumpkinblur.png",
+    "oxidela/touchgui.png",
+];
+
+/// The panorama cube faces, in file-number order (sides 0-3, top 4, bottom 5).
+pub(crate) const PANORAMA_FILES: [&str; 6] = [
+    "oxidela/background/panorama_0.png",
+    "oxidela/background/panorama_1.png",
+    "oxidela/background/panorama_2.png",
+    "oxidela/background/panorama_3.png",
+    "oxidela/background/panorama_4.png",
+    "oxidela/background/panorama_5.png",
 ];
 
 #[derive(Clone)]
@@ -84,6 +95,30 @@ impl Default for UiAssets {
         let mut layer = RgbaImage::new(256, 256);
         image::imageops::overlay(&mut layer, &logo, 0, 0);
         layers.push(layer);
+        // The touch quads' atlas, kept in the shipped pack; without it the
+        // title quads are blank, but everything else still draws.
+        let touch = image::load_from_memory(include_bytes!("../../../assets/touchgui.png"))
+            .ok()
+            .map(|img| img.to_rgba8());
+        layers.push(touch.unwrap_or_else(|| RgbaImage::new(256, 256)));
+        // Panorama faces (layers 26-31), embedded so the menu skybox works
+        // without the downloaded pack; a pack's oxidela/background/ files
+        // replace them in load/overlay. Token fallback: opaque sky blue.
+        const PANORAMA_EMBEDDED: [&[u8]; 6] = [
+            include_bytes!("../../../assets/panorama_0.png"),
+            include_bytes!("../../../assets/panorama_1.png"),
+            include_bytes!("../../../assets/panorama_2.png"),
+            include_bytes!("../../../assets/panorama_3.png"),
+            include_bytes!("../../../assets/panorama_4.png"),
+            include_bytes!("../../../assets/panorama_5.png"),
+        ];
+        for bytes in PANORAMA_EMBEDDED {
+            let face = image::load_from_memory(bytes)
+                .ok()
+                .map(|img| img.to_rgba8())
+                .unwrap_or_else(|| RgbaImage::from_pixel(256, 256, Rgba([110, 140, 210, 255])));
+            layers.push(face);
+        }
         for slot in 0..9 {
             for y in 0..22 {
                 for x in 0..20 {
@@ -799,6 +834,13 @@ impl Atlas {
         for (index, name) in UI_FILES.iter().enumerate() {
             if let Some(pixels) = read(name)? {
                 self.ui.replace(index, pixels)?;
+                changed = true;
+            }
+        }
+        // Panorama faces follow the appended logo/touchgui layers (26..32).
+        for (slot, name) in PANORAMA_FILES.iter().enumerate() {
+            if let Some(pixels) = read(name)? {
+                self.ui.replace(26 + slot, pixels)?;
                 changed = true;
             }
         }

@@ -173,7 +173,7 @@ impl App {
     pub(super) fn menu_action(&mut self, action: gui::Action, event_loop: &ActiveEventLoop) {
         self.gui.settings_error.clear();
         #[cfg(target_os = "android")]
-        if self.gui.screen.accepts_text() {
+        if self.wants_keyboard() {
             crate::fs::android::show_soft_input();
         } else {
             crate::fs::android::hide_soft_input();
@@ -187,6 +187,15 @@ impl App {
         } else {
             crate::fs::android::hide_soft_input();
         }
+    }
+    /// Touch chat opens with its own Write button: only that asks for the keyboard,
+    /// so opening the chat and tapping around it leave it down. Once writing,
+    /// every action keeps asking for it, or the first tap inside the chat
+    /// would dismiss the keyboard and drop the input line back to the foot.
+    #[cfg(target_os = "android")]
+    fn wants_keyboard(&self) -> bool {
+        let touch_chat = self.touch.active && self.gui.screen == gui::Screen::Chat;
+        self.gui.screen.accepts_text() && (!touch_chat || self.gui.chat_writing)
     }
     pub(super) fn refresh_texture_packs(&mut self) -> Result<()> {
         let packs = assets::texture_packs(
@@ -383,7 +392,14 @@ impl App {
                 self.capture(true);
             }
             Action::Options => self.gui.open_options(),
-            Action::OptionsTab(tab) => self.gui.options_category(tab),
+            Action::OptionsTab(tab) => {
+                self.gui.options_category(tab);
+                if tab == gui::TEXTURE_PACKS_TAB {
+                    self.gui.list = Default::default();
+                    self.gui.settings_error.clear();
+                    self.refresh_texture_packs()?;
+                }
+            }
             Action::TouchLayout => {
                 self.gui.layout_drag = None;
                 self.gui.screen = Screen::TouchLayout;
@@ -400,55 +416,6 @@ impl App {
             }
             Action::VideoSettings => self.gui.screen = Screen::VideoSettings,
             Action::MultiplayerSettings => self.gui.screen = Screen::MultiplayerSettings,
-            #[cfg(debug_assertions)]
-            Action::Shaders => {
-                self.gui.settings_error.clear();
-                self.gui.debug_shaders.refresh()?;
-                if self.gui.debug_shaders.active.is_none()
-                    && self
-                        .renderer
-                        .as_ref()
-                        .is_some_and(|r| r.legacy_prism_final_active())
-                    && let Some(path) = std::env::var_os("OXIDE_PRISM_FINAL")
-                {
-                    self.gui.debug_shaders.active = Some(debug_shaders::Entry {
-                        name: "Environment artifact".into(),
-                        path: path.into(),
-                    });
-                }
-                self.gui.screen = Screen::Shaders;
-            }
-            #[cfg(debug_assertions)]
-            Action::ShaderRefresh => self.gui.debug_shaders.refresh()?,
-            #[cfg(debug_assertions)]
-            Action::ShaderPage(forward) => {
-                self.gui.debug_shaders.page = self
-                    .gui
-                    .debug_shaders
-                    .page
-                    .saturating_add_signed(if forward { 1 } else { -1 });
-            }
-            #[cfg(debug_assertions)]
-            Action::ShaderSelect(index) => {
-                if let Some(entry) = self.gui.debug_shaders.entries.get(index).cloned() {
-                    self.gui.debug_shaders.start(entry);
-                }
-            }
-            #[cfg(debug_assertions)]
-            Action::ShaderReload => {
-                if let Some(entry) = self.gui.debug_shaders.active.clone() {
-                    self.gui.debug_shaders.start(entry);
-                }
-            }
-            #[cfg(debug_assertions)]
-            Action::ShaderOff => {
-                self.gui.debug_shaders.cancel();
-                if let Some(renderer) = &mut self.renderer {
-                    renderer.disable_debug_shaders();
-                }
-                self.gui.debug_shaders.active = None;
-                self.gui.debug_shaders.notice = "Normal renderer active".into();
-            }
 
             Action::OxideSettings => self.gui.screen = Screen::OxideSettings,
             Action::ItemsSettings
@@ -494,8 +461,16 @@ impl App {
                 self.gui.appearance_cache_busy = true;
                 self.gui.appearance_cache_notice = "Clearing skin/cloak cache...".into();
             }
+            Action::OptionsPage(forward) => {
+                let h = self
+                    .window
+                    .as_ref()
+                    .map(|w| hud::gui_size((w.inner_size().width, w.inner_size().height)).1.1)
+                    .unwrap_or(240.);
+                self.gui.turn_options_page(forward, h);
+            }
             Action::Performance => {
-                self.gui.options_scroll = 0;
+                self.gui.options_page = 0;
                 self.gui.screen = Screen::Performance;
             }
             Action::Controls => {
@@ -732,12 +707,9 @@ impl App {
                     self.gui.settings_error = format!("Could not load pack: {error:#}");
                 }
             }
-            Action::TexturePacks => {
-                self.refresh_texture_packs()?;
-                self.gui.list = Default::default();
-                self.gui.settings_error.clear();
-                self.gui.open_texture_packs();
-            }
+            // Texture packs live in Options' last category: entering that
+            // tab refreshes the list (see Action::OptionsTab).
+            Action::TexturePacks => {}
             Action::OpenPackFolder => {
                 let path = assets::texture_pack_folder();
                 std::fs::create_dir_all(&path)?;
@@ -757,7 +729,7 @@ impl App {
             Action::UseLegacyPack => {}
             Action::PackDone => {
                 self.select_texture_pack(self.gui.selected.unwrap_or(0))?;
-                self.gui.close_texture_packs();
+                self.gui.settings_back();
             }
             Action::Statistics => {
                 self.gui.stats = menus::Stats::new(&self.statistics.values);
@@ -810,6 +782,20 @@ impl App {
             | Action::ServerRefresh
             | Action::ServerBack
             | Action::DirectConnect => self.gui.server_action(action)?,
+            Action::ChatWrite => {
+                // Focus the field; the input line moves to the top and the
+                // platform's own keyboard comes up.
+                self.gui.chat_writing = true;
+                self.gui.focus(false);
+            }
+            Action::ChatSend => self.send_chat(false),
+            Action::ChatCancel => {
+                self.gui.chat_writing = false;
+                self.gui.chat_keyboard = 0.;
+                self.gui.chat_keyboard_seen = false;
+                self.gui.screen = Screen::Game;
+                self.capture(true);
+            }
             Action::Resume => {
                 if let Some(server) = &self.local_server
                     && server.difficulty != self.gui.options.difficulty
@@ -974,6 +960,45 @@ impl App {
         }
         Ok(())
     }
+    /// Sends the chat line, as Enter does: commands locally, a message on a server.
+    fn send_chat(&mut self, sleeping: bool) {
+        use gui::Screen;
+        let message = self.gui.submitted();
+        if self.remote.as_ref().is_some_and(|s| s.is_local()) {
+            // EntityPlayerSP.sendChatMessage: SinglePlayerCommands.
+            self.run_command(&message);
+        } else if !message.is_empty()
+            && let Some(s) = &self.remote
+            && s.say(&message).is_ok()
+        {
+            match self.auto_login.manual(&message) {
+                Ok(true) => {
+                    self.gui.login_server = self.options.server.clone().unwrap_or_default();
+                    self.gui.login_username = self.options.username.clone();
+                    self.gui.login_return = if sleeping {
+                        Screen::Sleep
+                    } else {
+                        Screen::Game
+                    };
+                    self.gui.screen = Screen::SaveLogin;
+                    self.capture(false);
+                    return;
+                }
+                Ok(false) => {}
+                Err(_) => {
+                    eprintln!("Saved login storage is unavailable; manual login was sent.");
+                }
+            }
+        }
+        if sleeping {
+            self.gui.screen = Screen::Sleep;
+        } else {
+            self.capture(true);
+            #[cfg(target_os = "android")]
+            crate::fs::android::hide_soft_input();
+        }
+    }
+
     pub(super) fn menu_key(
         &mut self,
         key: KeyCode,
@@ -1114,8 +1139,6 @@ impl App {
         }
         match key {
             KeyCode::Escape => match self.gui.screen {
-                #[cfg(debug_assertions)]
-                Screen::Shaders => self.menu_action(Action::SettingsDone, event_loop),
                 Screen::Performance | Screen::TouchLayout => {
                     self.menu_action(Action::SettingsDone, event_loop)
                 }
@@ -1156,6 +1179,8 @@ impl App {
                 Screen::Chat => {
                     self.gui.screen = Screen::Game;
                     self.capture(true);
+                    #[cfg(target_os = "android")]
+                    crate::fs::android::hide_soft_input();
                 }
                 Screen::Sleep => self.menu_action(Action::LeaveBed, event_loop),
                 // GuiScreen.keyTyped: Escape closes any screen, to the game or to the title.
@@ -1165,7 +1190,6 @@ impl App {
                 Screen::CreateWorld | Screen::RenameWorld | Screen::DeleteWorld => {
                     self.menu_action(Action::Main, event_loop)
                 }
-                Screen::TexturePacks => self.gui.close_texture_packs(),
                 Screen::Singleplayer => self.menu_action(Action::Main, event_loop),
                 Screen::Credits => self.menu_action(Action::CreditsDone, event_loop),
                 Screen::Multiplayer | Screen::Error => self.menu_action(Action::Main, event_loop),
@@ -1177,40 +1201,7 @@ impl App {
             },
             KeyCode::Enter | KeyCode::NumpadEnter => {
                 if matches!(self.gui.screen, Screen::Chat | Screen::Sleep) {
-                    let sleeping = self.gui.screen == Screen::Sleep;
-                    let message = self.gui.submitted();
-                    if self.remote.as_ref().is_some_and(|s| s.is_local()) {
-                        // EntityPlayerSP.sendChatMessage: SinglePlayerCommands.
-                        self.run_command(&message);
-                    } else if !message.is_empty()
-                        && let Some(s) = &self.remote
-                        && s.say(&message).is_ok()
-                    {
-                        match self.auto_login.manual(&message) {
-                            Ok(true) => {
-                                self.gui.login_server =
-                                    self.options.server.clone().unwrap_or_default();
-                                self.gui.login_username = self.options.username.clone();
-                                self.gui.login_return = if sleeping {
-                                    Screen::Sleep
-                                } else {
-                                    Screen::Game
-                                };
-                                self.gui.screen = Screen::SaveLogin;
-                                self.capture(false);
-                                return;
-                            }
-                            Ok(false) => {}
-                            Err(_) => eprintln!(
-                                "Saved login storage is unavailable; manual login was sent."
-                            ),
-                        }
-                    }
-                    if sleeping {
-                        self.gui.screen = Screen::Sleep;
-                    } else {
-                        self.capture(true);
-                    }
+                    self.send_chat(self.gui.screen == Screen::Sleep);
                 } else if self.gui.screen == Screen::AddWaypoint {
                     self.menu_action(Action::SaveWaypoint, event_loop);
                 } else if self.gui.screen == Screen::LogoText {

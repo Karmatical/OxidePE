@@ -11,9 +11,9 @@ fn main_menu_logo_choices() -> Result<()>
         settings::MenuLogo,
     };
     let atlas = Atlas::load(None, false)?;
-    assert_eq!(atlas.ui.layers.len(), 24);
+    assert_eq!(atlas.ui.layers.len(), 32);
     assert_eq!(
-        atlas.ui.layers[23].dimensions(),
+        atlas.ui.layers[24].dimensions(),
         atlas.ui.layers[0].dimensions()
     );
     let size = (640, 480);
@@ -25,8 +25,8 @@ fn main_menu_logo_choices() -> Result<()>
     let mut captures = Vec::new();
     for (choice, name) in [
         (MenuLogo::Original, "original"),
-        (MenuLogo::Oxide, "oxide-png"),
         (MenuLogo::Classic, "classic-oxide"),
+        (MenuLogo::Oxide, "oxide-png"),
     ] {
         gui.options.menu_logo = choice;
         renderer.replace_ui(

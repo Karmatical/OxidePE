@@ -220,7 +220,8 @@ fn purebdcraft_pack_round_trip() -> Result<()> {
         "reselection starts strips at frame zero"
     );
     let mut gui = crate::gui::Gui::new(true);
-    gui.screen = crate::gui::Screen::TexturePacks;
+    gui.open_options();
+    gui.options_category(crate::gui::TEXTURE_PACKS_TAB);
     gui.packs = crate::assets::texture_packs(None, &base, &[])?;
     gui.selected = gui
         .packs
@@ -401,7 +402,8 @@ fn pack_native_ui_resolution() -> Result<()> {
     std::fs::create_dir_all(&dir)?;
     image.save(dir.join("native-512-items.png"))?;
     let mut gui = crate::gui::Gui::new(true);
-    gui.screen = crate::gui::Screen::TexturePacks;
+    gui.open_options();
+    gui.options_category(crate::gui::TEXTURE_PACKS_TAB);
     gui.packs = vec![crate::assets::TexturePack::default_pack(&atlas); 16];
     for (i, pack) in gui.packs.iter_mut().enumerate().skip(1) {
         pack.name = format!("Synthetic pack {i}.zip");

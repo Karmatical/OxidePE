@@ -18,6 +18,7 @@ enum Button {
     Use,
     Inventory,
     Pause,
+    Chat,
 }
 
 enum Finger {
@@ -83,6 +84,10 @@ impl Layout {
                     Button::Inventory,
                     [edge + top[0] + gap, edge, top[0], top[1]],
                 ),
+                (
+                    Button::Chat,
+                    [edge + 2. * (top[0] + gap), edge, 64. * unit, top[1]],
+                ),
             ]);
         }
         let mut stick_home = [edge + (STICK_RADIUS + 16.) * unit, floor - 64. * unit];
@@ -93,7 +98,8 @@ impl Layout {
                 rect[1] += dy * scale;
             }
         };
-        // The editor indexes Jump, Sneak, Mine, Use, Inventory, Pause, then the stick.
+        // The editor indexes Jump, Sneak, Mine, Use, Inventory, Pause, the stick,
+        // then Chat: appending it keeps saved layouts where they were.
         for (button, rect) in buttons.iter_mut() {
             let index = match button {
                 Button::Jump => 0,
@@ -102,6 +108,7 @@ impl Layout {
                 Button::Use => 3,
                 Button::Inventory => 4,
                 Button::Pause => 5,
+                Button::Chat => 7,
             };
             shift(rect, offsets.get(index).copied());
         }
@@ -297,6 +304,12 @@ impl App {
     }
 
     fn touch_press(&mut self, button: Button, event_loop: &ActiveEventLoop) {
+        if button == Button::Chat {
+            // The chat opens without the keyboard: its Write button asks for it.
+            self.gui.open_chat(false);
+            self.capture(false);
+            return;
+        }
         let bindings = self.gui.options.bindings.clone();
         if matches!(
             button,
@@ -318,6 +331,7 @@ impl App {
             Button::Use => self.right_button(ElementState::Pressed),
             Button::Inventory => self.game_key(KeyCode::KeyE, KeyCode::KeyE, event_loop),
             Button::Pause => self.game_key(KeyCode::Escape, KeyCode::Escape, event_loop),
+            Button::Chat => {}
         }
     }
 
@@ -328,7 +342,7 @@ impl App {
             }
             Button::Mine => self.left_released(),
             Button::Use => self.right_button(ElementState::Released),
-            Button::Sneak | Button::Inventory | Button::Pause => {}
+            Button::Sneak | Button::Inventory | Button::Pause | Button::Chat => {}
         }
     }
 
@@ -362,6 +376,7 @@ impl App {
                 Button::Inventory => "Inventory",
                 Button::Pause if self.item_browser_active() => "Close",
                 Button::Pause => "Pause",
+                Button::Chat => "Chat",
             };
             panel(&mut b, gui(rect), lit, label);
         }

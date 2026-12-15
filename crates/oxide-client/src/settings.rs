@@ -134,6 +134,7 @@ pub enum Setting {
     DebugPerformance,
     DisableOsmCosmetics,
     MenuLogo,
+    MenuBackground,
     Pet,
     PetAge,
     Renderer,
@@ -378,6 +379,22 @@ impl MenuLogo {
         }
     }
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MenuBackground {
+    /// The tiled dirt texture behind the menus, as in Beta.
+    #[default]
+    Classic,
+    /// The slowly rotating panorama cube (oxidela/background/panorama_0..5.png).
+    Panorama,
+}
+impl MenuBackground {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Classic => "classic",
+            Self::Panorama => "panorama",
+        }
+    }
+}
 pub fn logo_text(text: &str) -> String {
     let text: String = text
         .chars()
@@ -476,6 +493,7 @@ pub struct Settings {
     pub debug_performance: bool,
     pub disable_osm_cosmetics: bool,
     pub menu_logo: MenuLogo,
+    pub menu_background: MenuBackground,
     pub classic_logo_text: String,
     /// The animal that follows the player, drawn by this client alone (`pet`).
     pub pet: crate::pet::Pet,
@@ -557,7 +575,7 @@ impl Default for Settings {
             invert_mouse: false,
             sensitivity: 0.5,
             touch_sensitivity: 0.4,
-            touch_layout: vec![[0.; 2]; 7],
+            touch_layout: vec![[0.; 2]; 8],
             difficulty: 2,
             fancy: true,
             render_distance: 0,
@@ -592,6 +610,7 @@ impl Default for Settings {
             debug_performance: false,
             disable_osm_cosmetics: false,
             menu_logo: MenuLogo::Original,
+            menu_background: MenuBackground::Classic,
             classic_logo_text: "oxide".into(),
             pet: crate::pet::Pet::None,
             pet_kitten: false,
@@ -751,9 +770,9 @@ impl Settings {
         let base = self.touch_sensitivity * 0.6 + 0.2;
         f64::from(base * base * base * 8.)
     }
-    /// One offset per touch control, padded or trimmed to the seven the layout has.
-    pub fn touch_offsets(&self) -> [[f32; 2]; 7] {
-        let mut offsets = [[0.; 2]; 7];
+    /// One offset per touch control, padded or trimmed to the eight the layout has.
+    pub fn touch_offsets(&self) -> [[f32; 2]; 8] {
+        let mut offsets = [[0.; 2]; 8];
         for (slot, offset) in offsets.iter_mut().zip(&self.touch_layout) {
             if offset.iter().all(|value| value.is_finite()) {
                 *slot = offset.map(|value| value.clamp(-2000., 2000.));
@@ -762,7 +781,7 @@ impl Settings {
         offsets
     }
     pub fn reset_touch_layout(&mut self) {
-        self.touch_layout = vec![[0.; 2]; 7];
+        self.touch_layout = vec![[0.; 2]; 8];
     }
     pub fn label(&self, setting: Setting) -> String {
         use Setting::*;
@@ -890,6 +909,13 @@ impl Settings {
                     self::MenuLogo::Original => "Original PNG",
                     self::MenuLogo::Classic => "Classic 3D",
                     self::MenuLogo::Oxide => "Oxide PNG",
+                }
+            ),
+            MenuBackground => format!(
+                "Background: {}",
+                match self.menu_background {
+                    self::MenuBackground::Classic => "Classic",
+                    self::MenuBackground::Panorama => "Panorama",
                 }
             ),
             Graphics => format!("Graphics: {}", if self.fancy { "Fancy" } else { "Fast" }),
@@ -1104,6 +1130,12 @@ impl Settings {
                     self::MenuLogo::Oxide => self::MenuLogo::Original,
                 }
             }
+            MenuBackground => {
+                self.menu_background = match self.menu_background {
+                    self::MenuBackground::Classic => self::MenuBackground::Panorama,
+                    self::MenuBackground::Panorama => self::MenuBackground::Classic,
+                }
+            }
             Fov => {
                 self.fov = if self.fov >= 110 {
                     30
@@ -1212,12 +1244,12 @@ impl Settings {
             if let Ok(offsets) = serde_json::from_str::<Vec<[f32; 2]>>(value) {
                 s.touch_layout = offsets
                     .into_iter()
-                    .take(7)
+                    .take(8)
                     .map(|offset| {
                         offset.map(|v| if v.is_finite() { v.clamp(-2000., 2000.) } else { 0. })
                     })
                     .collect();
-                s.touch_layout.resize(7, [0.; 2]);
+                s.touch_layout.resize(8, [0.; 2]);
             }
         }
         if let Some(value) = values
@@ -1356,6 +1388,10 @@ impl Settings {
             Some("classic") => MenuLogo::Classic,
             Some("oxide") => MenuLogo::Oxide,
             _ => MenuLogo::Original,
+        };
+        s.menu_background = match values.get("menu_background").map(String::as_str) {
+            Some("panorama") => MenuBackground::Panorama,
+            _ => MenuBackground::Classic,
         };
         if let Some(v) = values
             .get("classic_logo_text")
@@ -1530,6 +1566,7 @@ impl Settings {
             self.emote_wheel_version.to_string(),
         );
         values.insert("menu_logo".into(), self.menu_logo.key().into());
+        values.insert("menu_background".into(), self.menu_background.key().into());
         values.insert("pet".into(), self.pet.key().into());
         values.insert("pet_kitten".into(), self.pet_kitten.to_string());
         values.insert(

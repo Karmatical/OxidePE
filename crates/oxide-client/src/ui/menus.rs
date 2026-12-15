@@ -59,6 +59,14 @@ impl Layout {
         layout.bottom = h - 51.;
         layout
     }
+    /// The pack list inside Options' right-hand panel (its last category).
+    pub fn texture_packs_in(left: f32, top: f32, width: f32, height: f32, count: usize) -> Self {
+        let mut layout = Self::new(width, height, 48., 0., count);
+        layout.offset = left;
+        layout.top = top;
+        layout.bottom = top + height;
+        layout
+    }
     fn middle(&self) -> f32 {
         (self.offset + self.w / 2.).floor()
     }

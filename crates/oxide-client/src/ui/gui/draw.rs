@@ -37,7 +37,15 @@ impl Gui {
         // fudge, which on taller boxes pushed text towards the far edge.
         b.text(&shown, x + 4., y + (height - 8.) / 2., [224. / 255.; 3]);
     }
-    pub(super) fn draw_chat_input(&self, b: &mut Builder<'_>, w: f32, h: f32, show_cursor: bool) {
+    /// `bottom` is the input line's top edge: the foot of the screen on the
+    /// desktop, under the Cancel/Write buttons at the top on a phone.
+    pub(super) fn draw_chat_input(
+        &self,
+        b: &mut Builder<'_>,
+        w: f32,
+        bottom: f32,
+        show_cursor: bool,
+    ) {
         let alpha = 128. / 255.;
         let color = [224. / 255.; 3];
         let prompt = "> ";
@@ -65,11 +73,11 @@ impl Gui {
             .map_or(cursor, |(i, ch)| cursor + i + ch.len_utf8());
         let offset = |b: &Builder<'_>, index| text_x + b.width(&self.input[start..index]);
 
-        b.alpha([2., h - 14., w - 4., 12.], [0.; 3], alpha);
+        b.alpha([2., bottom, w - 4., 12.], [0.; 3], alpha);
         b.text(
             &format!("{prompt}{}", &self.input[start..end]),
             4.,
-            h - 12.,
+            bottom + 2.,
             color,
         );
         // GuiImprovedChat.drawSelectionOrCursor: a translucent white overlay or a separate pipe.
@@ -78,10 +86,10 @@ impl Gui {
             let hi = anchor.max(cursor).min(end);
             if lo < hi {
                 let x = offset(b, lo);
-                b.alpha([x, h - 14., offset(b, hi) - x, 12.], [1.; 3], alpha);
+                b.alpha([x, bottom, offset(b, hi) - x, 12.], [1.; 3], alpha);
             }
         } else if show_cursor {
-            b.text("|", offset(b, cursor), h - 12., color);
+            b.text("|", offset(b, cursor), bottom + 2., color);
         }
     }
     #[cfg(test)]
@@ -180,9 +188,121 @@ impl Gui {
         (b.mesh, screen)
     }
 
+    /// Seconds since the process first drew a menu, for the panorama's
+    /// continuous rotation (never reset by screen changes).
+    fn panorama_seconds(&self) -> f32 {
+        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        START.get_or_init(Instant::now).elapsed().as_secs_f32()
+    }
+    /// The slowly rotating panorama cube behind the menus, like MCPE's
+    /// title background: the inside of a cube textured with
+    /// oxidela/background/panorama_0..5.png (UI layers 26-31). The files
+    /// run round the sides in order (0 front, 1 right, 2 back, 3 left,
+    /// matching edges verified against the pack), 4 is the sky on top and
+    /// 5 the ground underneath, turned a quarter-step in its plane.
+    /// Each screen cell is raycast onto the cube and textured plainly, so
+    /// the seams stay put while the camera yaws forever, tilted a little
+    /// downward so the ground shows at the foot of the screen.
+    fn draw_panorama(&self, b: &mut Builder<'_>, w: f32, h: f32) {
+        // World axes: X east, Y north, Z up. Per face: outward normal,
+        // texture-right axis, texture-up axis (u x v = -n: seen from inside).
+        const FACES: [[[f32; 3]; 3]; 6] = [
+            [[0., 1., 0.], [1., 0., 0.], [0., 0., 1.]],   // 0: north side
+            [[1., 0., 0.], [0., -1., 0.], [0., 0., 1.]],  // 1: east side
+            [[0., -1., 0.], [-1., 0., 0.], [0., 0., 1.]], // 2: south side
+            [[-1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],  // 3: west side
+            [[0., 0., 1.], [1., 0., 0.], [0., -1., 0.]],  // 4: sky
+            [[0., 0., -1.], [1., 0., 0.], [0., 1., 0.]],  // 5: ground
+        ];
+        let dot = |a: [f32; 3], c: [f32; 3]| a[0] * c[0] + a[1] * c[1] + a[2] * c[2];
+        let t = self.panorama_seconds();
+        let yaw = t * (std::f32::consts::TAU / 120.);
+        let pitch = -0.15f32; // look slightly down, as on the title screen
+        let (sy, cy) = yaw.sin_cos();
+        let (sp, cp) = pitch.sin_cos();
+        let f0 = [sy, cy, 0.]; // heading, before the tilt
+        let right = [cy, -sy, 0.];
+        let forward = [f0[0] * cp, f0[1] * cp, sp];
+        let up = [-f0[0] * sp, -f0[1] * sp, cp];
+        let aspect = (w / h.max(1.)).max(0.5);
+        let tan_v = 0.9f32; // ~84 degrees across, scaled by aspect below
+        let tan_h = tan_v * aspect / (16f32 / 9.).max(aspect);
+        // Ray through a screen point, and its hit on the cube faces.
+        let ray = |px: f32, py: f32| {
+            let nx = (px / w) * 2. - 1.;
+            let ny = 1. - (py / h) * 2.;
+            [
+                nx * tan_h * right[0] + ny * tan_v * up[0] + forward[0],
+                nx * tan_h * right[1] + ny * tan_v * up[1] + forward[1],
+                nx * tan_h * right[2] + ny * tan_v * up[2] + forward[2],
+            ]
+        };
+        let hit = |d: [f32; 3], face: usize| -> Option<(f32, [f32; 2])> {
+            let [n, u, v] = FACES[face];
+            let denom = dot(d, n);
+            if denom <= 1e-6 {
+                return None;
+            }
+            let s = 1. / denom;
+            let p = [d[0] * s, d[1] * s, d[2] * s];
+            Some((
+                s,
+                [
+                    dot(p, u) * 0.5 + 0.5,
+                    dot(p, v) * 0.5 + 0.5,
+                ],
+            ))
+        };
+        let cell = 8f32;
+        let cols = (w / cell).ceil() as usize;
+        let rows = (h / cell).ceil() as usize;
+        for r in 0..rows {
+            for c in 0..cols {
+                let x0 = (c as f32 * cell).min(w);
+                let x1 = ((c + 1) as f32 * cell).min(w);
+                let y0 = (r as f32 * cell).min(h);
+                let y1 = ((r + 1) as f32 * cell).min(h);
+                if x1 <= x0 || y1 <= y0 {
+                    continue;
+                }
+                // The nearest face the cell centre's ray meets.
+                let d = ray((x0 + x1) / 2., (y0 + y1) / 2.);
+                let mut best: Option<(usize, f32)> = None;
+                for face in 0..6 {
+                    if let Some((s, [uu, vv])) = hit(d, face)
+                        && (-0.05..=1.05).contains(&uu)
+                        && (-0.05..=1.05).contains(&vv)
+                        && best.is_none_or(|(_, bs)| s < bs)
+                    {
+                        best = Some((face, s));
+                    }
+                }
+                let Some((face, _)) = best else { continue };
+                let uv_at = |px: f32, py: f32| {
+                    let [uu, vv] = hit(ray(px, py), face).map_or([0., 0.], |(_, uv)| uv);
+                    [uu.clamp(0., 1.), 1. - vv.clamp(0., 1.)]
+                };
+                // quad() corners run bottom-left, bottom-right, top-right,
+                // top-left in GUI space.
+                b.quad(
+                    [x0, y0, x1 - x0, y1 - y0],
+                    [
+                        uv_at(x0, y1),
+                        uv_at(x1, y1),
+                        uv_at(x1, y0),
+                        uv_at(x0, y0),
+                    ],
+                    48.,
+                    26 + face as u32,
+                    [1.; 3],
+                );
+            }
+        }
+    }
+
     /// The dirt, the darkened world or the death screen's red behind a screen.
     fn draw_background(&self, b: &mut Builder<'_>, w: f32, h: f32) {
-        if matches!(
+        let dirt = matches!(
             self.screen,
             Screen::Main
                 | Screen::LoginSettings
@@ -197,9 +317,8 @@ impl Gui {
                 | Screen::CreateWorld
                 | Screen::RenameWorld
                 | Screen::DeleteWorld
-                | Screen::TexturePacks
                 | Screen::Travelling
-        ) || (self.screen.is_shaders() && !self.shows_world())
+        )
             || (self.screen.minimap_settings().is_some() && !self.shows_world())
             || (matches!(self.screen, Screen::ItemsOptions | Screen::ItemsControls)
                 && !self.shows_world())
@@ -215,8 +334,11 @@ impl Gui {
                     | Screen::Performance
                     | Screen::TouchLayout
                     | Screen::Controls
-            ) && self.options_parent == Screen::Main)
-        {
+            ) && self.options_parent == Screen::Main);
+        if self.options.menu_background == crate::settings::MenuBackground::Panorama && dirt {
+            // Panorama replaces the dirt wherever the dirt would have shown.
+            self.draw_panorama(b, w, h);
+        } else if dirt {
             for y in (0..h as usize).step_by(32) {
                 for x in (0..w as usize).step_by(32) {
                     let start = b.mesh.vertices.len();
@@ -246,7 +368,7 @@ impl Gui {
                 | Screen::Achievements
                 | Screen::ItemsOptions
                 | Screen::ItemsControls
-        ) || self.screen.is_shaders()
+        )
             || self.screen.minimap_settings().is_some()
         {
             // GuiScreen.drawDefaultBackground over the world.
@@ -291,8 +413,6 @@ impl Gui {
                     b.center(&format!("{x}, {y}, {z}"), w / 2., 132., [0.75; 3]);
                 }
             }
-            #[cfg(debug_assertions)]
-            Screen::Shaders => self.draw_shaders(b, w, h),
             Screen::Options | Screen::Performance => self.draw_options(b, w, h),
             Screen::TouchLayout => self.draw_touch_layout(b, w, h),
             Screen::VideoSettings
@@ -301,7 +421,6 @@ impl Gui {
             | Screen::Controls => self.draw_settings(b, w, h),
             // GuiSelectWorld.
             Screen::Singleplayer => self.draw_world_list(b, w, h),
-            Screen::TexturePacks => self.draw_texture_packs(b, w, h),
             // GuiYesNo as GuiSelectWorld asks it.
             Screen::DeleteWorld => self.draw_delete_world(b, w),
             Screen::MissingTextures => self.draw_missing_textures(b, w, h),
@@ -454,10 +573,10 @@ impl Gui {
         let x = w / 2.;
         b.center("Credits", x, 16., [1.; 3]);
         b.center("Oxide Client contributors", x, 33., [1., 0.85, 0.45]);
-        // The Legacypack credit link sits at 132..157.
-        b.center("Rei's Minimap by ReiFNSK", x, 163., [1.; 3]);
-        b.center("Minecraft Beta 1.7.3 by Mojang", x, 175., [1.; 3]);
-        b.center("Music by C418", x, 187., [1.; 3]);
+        // The Legacypack credit link sits at 141..163.
+        b.center("Rei's Minimap by ReiFNSK", x, 168., [1.; 3]);
+        b.center("Minecraft Beta 1.7.3 by Mojang", x, 179., [1.; 3]);
+        b.center("Music by C418", x, 190., [1.; 3]);
     }
 
     fn draw_server_list(&self, b: &mut Builder<'_>, w: f32, h: f32) {
@@ -838,34 +957,6 @@ impl Gui {
         }
     }
 
-    #[cfg(debug_assertions)]
-    fn draw_shaders(&self, b: &mut Builder<'_>, w: f32, h: f32) {
-        self.draw_options_frame(b, w, h);
-        let [x, y, width, _] = layout::options_panel(w, h);
-        let shown = layout::options_visible_rows(h).min(self.debug_shaders.entries.len());
-        let footer = y + 30. + shown.max(1) as f32 * 24. + 2.;
-        let active = self
-            .debug_shaders
-            .active
-            .as_ref()
-            .map_or("Off", |entry| entry.name.as_str());
-        b.text(
-            &fit(&format!("Preview: {active}"), b, width - 12.),
-            x + 6.,
-            footer,
-            [0.75; 3],
-        );
-        for (line, text) in wrap(&self.debug_shaders.notice, b, width - 12.)
-            .iter()
-            .take(2)
-            .enumerate()
-        {
-            b.text(text, x + 6., footer + 12. + line as f32 * 9., [0.75; 3]);
-        }
-        if self.debug_shaders.entries.is_empty() {
-            b.text("No files in shaderpacks", x + 6., footer + 34., [0.75; 3]);
-        }
-    }
 
     /// The Options frame, like Choose World's: no panel plates, just the
     /// dirt background, the title, a vertical separator, and the rows.
@@ -885,22 +976,28 @@ impl Gui {
             let name = OPTIONS_TABS[self.options_tab.min(OPTIONS_TABS.len() - 1)];
             b.text(name, px + 6., py + 9., [1., 0.9, 0.55]);
         }
-        let rows = layout::options_row_count(self);
-        let visible = layout::options_visible_rows(h);
-        if rows > visible {
-            let track = (ph - 36.).max(1.);
-            let thumb = (track * visible as f32 / rows as f32).max(8.);
-            let max_scroll = rows - visible;
-            let top = py + 30.
-                + (track - thumb) * self.options_scroll.min(max_scroll) as f32
-                    / max_scroll.max(1) as f32;
-            b.solid([px + pw - 8., py + 30., 6., track], [0.25; 3]);
-            b.solid([px + pw - 8., top, 6., thumb], [0.7; 3]);
+        if self.screen == Screen::Options && self.options_tab == TEXTURE_PACKS_TAB {
+            return;
         }
+        // The page count between the `< last` / `next >` buttons at the foot.
+        let page = layout::options_current_page(self, h);
+        let pages = layout::options_page_count(self, h);
+        let label = format!("{page} / {pages}", page = page + 1);
+        let footer_y = py + ph - 6. - layout::OPTIONS_FOOTER_HEIGHT;
+        b.text(
+            &label,
+            px + pw / 2. - b.width(&label) / 2.,
+            footer_y + (layout::OPTIONS_FOOTER_HEIGHT - 8.) / 2.,
+            [0.75; 3],
+        );
     }
 
     fn draw_options(&self, b: &mut Builder<'_>, w: f32, h: f32) {
         self.draw_options_frame(b, w, h);
+        if self.screen == Screen::Options && self.options_tab == TEXTURE_PACKS_TAB {
+            self.draw_pack_list_in_panel(b, w, h);
+            return;
+        }
         if self.screen != Screen::Performance {
             return;
         }
@@ -1062,12 +1159,25 @@ impl Gui {
         let _ = pw;
     }
 
-    fn draw_texture_packs(&self, b: &mut Builder<'_>, w: f32, h: f32) {
-        let l = crate::menus::Layout::texture_packs(w, h, self.packs.len());
+    /// The texture-pack list inside Options' right-hand panel, under the
+    /// Texture Packs category (the last one).
+    fn draw_pack_list_in_panel(&self, b: &mut Builder<'_>, w: f32, h: f32) {
+        let [px, py, pw, ph] = layout::options_panel(w, h);
+        let l = crate::menus::Layout::texture_packs_in(
+            px + 2.,
+            py + 30.,
+            pw - 4.,
+            ph - 30. - 34.,
+            self.packs.len(),
+        );
         crate::menus::texture_packs(b, &l, self.list.scrolled, &self.packs, self.selected);
-        b.center("Select Texture Pack", (w / 2.).floor(), 16., [1.; 3]);
         if !self.settings_error.is_empty() {
-            b.center(&self.settings_error, w / 2., h - 12., [1., 0.4, 0.4]);
+            b.text(
+                &fit(&self.settings_error, b, pw - 12.),
+                px + 6.,
+                py + ph - 42.,
+                [1., 0.4, 0.4],
+            );
         }
     }
 
@@ -1201,7 +1311,9 @@ impl Gui {
             } else {
                 mouse
             };
-            if let Action::OpenCredit(url) = button.action {
+            if self.screen == Screen::Main {
+                draw_main_menu_quad(b, &button, mouse);
+            } else if let Action::OpenCredit(url) = button.action {
                 let [x, y, width, _] = button.rect;
                 let center = x + width / 2.;
                 let color = if inside(mouse, button.rect) {
@@ -1219,7 +1331,10 @@ impl Gui {
                 draw_button(b, &button, mouse, slider, self.server_expanded);
             }
             if self.screen == Screen::VideoSettings && button.action == Action::SettingsDone {
-                // The right cell of the row above the centered Done.
+                // The right cell of the row above the centered Done. The
+                // Shaders button that used to occupy the left cell is gone,
+                // so Done sits one row higher than the notice expects; keep
+                // the notice anchored to its old row (the last settings row).
                 let [x, y, width, _] = button.rect;
                 let center = x + width / 2. + 80.;
                 let notice_y = y - 18.;
@@ -1288,15 +1403,46 @@ impl Gui {
     ) {
         let scale = b.scale;
         let open = matches!(self.screen, Screen::Chat | Screen::Sleep);
+        // Touch chat has the screen to itself: Cancel and Write/Send along
+        // the top, the typed line under them, messages hanging below that.
+        let touch = self.touch && self.screen == Screen::Chat;
+        // While writing, touch chat's typed line has moved to the top, under
+        // Cancel/Send, and the messages hang below it, so the keyboard
+        // covering the foot hides none of what matters. When the keyboard
+        // goes down (the OS back button included) the line returns to the
+        // foot and the messages stack up from it, as on the desktop.
+        let at_top = touch && self.chat_writing;
+        let field = layout::chat_field(self, w, h);
         let chat_scale = f32::from(self.options.chat_scale) / 100.;
-        let chat_y = h - 48.;
+        // `anchor` is where the newest line sits, in unscaled GUI units: under
+        // the top input while writing, above the foot input otherwise. The
+        // list grows downward from the top, upward otherwise.
+        let anchor = if at_top { field[1] + field[3] + 4. } else { h - 48. };
+        // Touch chat's backdrop stays in screen space; its message list is
+        // drawn at the anchor directly (downward), so `first_message` only
+        // marks where the desktop lift begins.
+        let mut first_message = 0;
+        if touch {
+            b.alpha([0., 0., w, h], [0.; 3], 0.88);
+            // The Write/Send button is drawn last, with Cancel (below), so
+            // its label stays legible over the message list's top edge.
+            first_message = b.mesh.vertices.len();
+        }
         let chat_width = (w / chat_scale - 4.).clamp(1., f32::from(self.options.chat_width));
         let height = f32::from(if open {
             self.options.chat_focused_height
         } else {
             self.options.chat_unfocused_height
         });
-        let rows = (((chat_y / chat_scale + 8.).min(height) / 9.).max(0.)) as usize;
+        let rows = ((if at_top {
+            // From just under the input line down to where the keyboard
+            // starts (or the foot of the screen while it is still rising).
+            let foot = (h - self.chat_keyboard).max(anchor);
+            ((foot - anchor) / chat_scale + 8.).min(height) / 9.
+        } else {
+            ((anchor / chat_scale + 8.).min(height) / 9.)
+        })
+        .max(0.)) as usize;
         let opacity = f32::from(self.options.chat_opacity) / 100.;
         let mut lines = Vec::new();
         if let Some(chat) = chat.filter(|_| self.options.chat_visible && opacity > 0.) {
@@ -1368,10 +1514,16 @@ impl Gui {
         b.scale *= chat_scale;
         if open && rows > 0 && self.chat_max_scroll.get() > 0 {
             let height = rows as f32 * 9.;
-            let top = 9. - height;
+            let top = if at_top { anchor / chat_scale } else { 9. - height };
             let thumb = height * rows as f32 / lines.len() as f32;
-            let y =
-                top + (height - thumb) * (1. - scroll as f32 / self.chat_max_scroll.get() as f32);
+            let frac = scroll as f32 / self.chat_max_scroll.get() as f32;
+            let y = if at_top {
+                // Reading down from the newest line: the thumb starts at the
+                // top when unscrolled and travels down as older lines show.
+                top + (height - thumb) * frac
+            } else {
+                top + (height - thumb) * (1. - frac)
+            };
             let x = chat_width - 2.;
             b.alpha([x, top, 2., height], [0.; 3], opacity * 0.5);
             b.alpha([x, y, 2., thumb], [0.7; 3], opacity);
@@ -1383,6 +1535,7 @@ impl Gui {
             .enumerate()
         {
             let y = -(i as f32) * 9.;
+            let y = if at_top { anchor / chat_scale + (i as f32) * 9. } else { y };
             // GuiIngame: 200 ticks, squared fade over the final 20 ticks,
             // integer alpha, and half that alpha for the background.
             let alpha = (f32::from(chat_alpha(age, open)) * opacity).round() as u8;
@@ -1400,7 +1553,7 @@ impl Gui {
                     self.chat_link_hits.borrow_mut().push((
                         [
                             (2. + x) * chat_scale,
-                            chat_y + y * chat_scale,
+                            (if at_top { y } else { anchor + y * chat_scale }),
                             width * chat_scale,
                             9. * chat_scale,
                         ],
@@ -1415,20 +1568,57 @@ impl Gui {
                 }
             }
         }
-        // GuiIngame anchors the scaled message list above the hotbar.
-        for vertex in &mut b.mesh.vertices {
-            vertex.position[1] += chat_y * scale;
+        // GuiIngame anchors the scaled message list above the hotbar; touch
+        // chat writing at the top is already at its anchor, so only the
+        // bottom-anchored layouts lift.
+        if !at_top {
+            for vertex in &mut b.mesh.vertices[first_message..] {
+                vertex.position[1] += anchor * scale;
+            }
         }
         b.scale = scale;
         if open {
             self.draw_chat_input(
                 b,
                 w,
-                h,
+                field[1],
                 (self.opened.elapsed().as_millis() / 300).is_multiple_of(2),
             );
         }
+        // Over the oldest line, which the message list can reach.
+        if touch {
+            label_button(b, layout::chat_cancel(w, h), "Cancel");
+            label_button(
+                b,
+                layout::chat_write(w, h),
+                if self.input.trim().is_empty() {
+                    "Write"
+                } else {
+                    "Send"
+                },
+            );
+        }
     }
+}
+
+/// A touch panel: translucent, pale-edged, with its name in the middle. The
+/// same look as the game's touch controls.
+fn label_button(b: &mut Builder<'_>, [x, y, w, h]: [f32; 4], label: &str) {
+    b.alpha([x, y, w, h], [0.; 3], 0.45);
+    for edge in [
+        [x, y, w, 1.],
+        [x, y + h - 1., w, 1.],
+        [x, y, 1., h],
+        [x + w - 1., y, 1., h],
+    ] {
+        b.alpha(edge, [1.; 3], 0.45);
+    }
+    b.center(
+        label,
+        x + (w / 2.).floor(),
+        y + ((h - 8.) / 2.).floor(),
+        [1.; 3],
+    );
 }
 
 /// GuiOptionsHMI.getTooltipContent.

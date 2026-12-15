@@ -3,10 +3,14 @@
 </p>
 
 ##
-**OxideLA** is a fork of the Oxide Client for Beta 1.7.3 aiming at older legacy android devices (specially android 4) 
+**OxideLA** is a fork of the Oxide Client for Beta 1.7.3 aiming at older legacy android devices
 
-> [!NOTE]
-> OxideLA as of its currently state is very unstable, and has only been tested on a Android 4 device so far.
+
+
+## Download
+
+For the APKs check the
+[releases page](https://github.com/Karmatical/OxideLA/releases)
 
 ## Development (Linux)
 
@@ -16,9 +20,9 @@ Setup:
 1. Clone this repository in your IDE
 2. Install **Android Debug Bridge (ADB)**
 3. Connect your mobile device through a **USB Port** in your computer
-4. Enable **Developer Mode** in your mobile device configuration
-5. Then, enable **USB Debugging**
-6. Start the **ADB** Server by running `adb start-server`
+4. Enable [**Developer Mode**](developer.android.com/studio/debug/dev-options) in your mobile device configuration
+5. Then, enable **Developer Options > USB Debugging**
+6. Start the **ADB** Server by running `adb start-server` in linux
 7. Check if your device is infact connected using `adb devices`. This should output a list of connected devices.
 8. Generate a debug keystore
    ```bash

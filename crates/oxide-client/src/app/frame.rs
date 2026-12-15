@@ -723,6 +723,31 @@ impl App {
                 );
             }
             let chat = self.remote.as_ref().map(|s| &s.chat);
+            // The browser and Android play by touch: chat covers the screen then.
+            #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+            {
+                self.gui.touch = self.touch.active;
+            }
+            // Touch chat follows the real keyboard while writing: its height
+            // stops the message list at the keyboard's top edge, and once the
+            // OS hides it (the home-bar back button) the typed line drops
+            // back to the foot. The inset alone is not trusted to end the
+            // writing state, as it can read 0 while a keyboard is up, so the
+            // state ends only on Cancel/Send/Escape (handled elsewhere) or
+            // when the inset has been seen up and then comes back down.
+            #[cfg(target_os = "android")]
+            if self.gui.screen == gui::Screen::Chat {
+                let scale = hud::gui_size(size).0;
+                let height = crate::fs::android::soft_input_height() as f32 / scale;
+                if height > 0. {
+                    self.gui.chat_keyboard = height;
+                    self.gui.chat_keyboard_seen = true;
+                } else if self.gui.chat_keyboard_seen {
+                    self.gui.chat_keyboard = 0.;
+                    self.gui.chat_keyboard_seen = false;
+                    self.gui.chat_writing = false;
+                }
+            }
             let (chat_ui, extra) = self.gui.build_layers(
                 size,
                 self.cursor,

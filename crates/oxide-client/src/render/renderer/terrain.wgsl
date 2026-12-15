@@ -366,8 +366,9 @@ fn surface_color(in: VertexOut) -> vec4<f32> {
     // One rounded integer rather than a pair of float bounds per mode: the
     // Adreno 305 compiler allows only about a hundred distinct constants.
     let m = i32(floor(in.mode_white.x + 0.5));
-    // Dropped on Adreno 305 to stay under the vertex-constant limit.
-    if m == 49 || m == 50 || m == 51 { discard; }
+    // The vignette and pumpkin overlays are dropped on Adreno 305 to stay
+    // under the vertex-constant limit; the title logo's stone (51) is not.
+    if m == 49 || m == 50 { discard; }
     // Opaque terrain first: nearly every face in a world takes this path.
     if m < 2 {
         // Greedy-merged cube faces span several blocks with UVs 0..size, so
@@ -444,8 +445,12 @@ fn surface_color(in: VertexOut) -> vec4<f32> {
         color=skin_texel(vec2<i32>(floor(fract(in.uv_sd.xy)*vec2<f32>(f32(side),f32(side/2u)))),i32(in.tile));
         if color.a<0.1 {discard;}
         return vec4(color.rgb*in.tint_hurt.xyz,1.0);
+    } else if m == 51 {
+        // The title's stone letters: drawn, then drawn again with GL_SRC_COLOR, GL_ONE.
+        let stone=sample_tile(in.tile,in.uv_sd.xy).rgb*in.lit.xyz;
+        return vec4(min(stone+stone*stone,vec3(1.0)),1.0);
     } else if m == 52 {
-        color=ui_pixel(in.uv_sd.xy,23);
+        color=ui_pixel(in.uv_sd.xy,24);
         if color.a<0.1 {discard;}
         return vec4(color.rgb*in.tint_hurt.xyz,color.a);
     } else if m == 48 {

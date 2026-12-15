@@ -184,7 +184,8 @@ impl ApplicationHandler for App {
             self.gui.settings_error = format!("Could not load pack: {error:#}");
             self.last_pack_scan = Instant::now();
         }
-        if self.gui.screen == gui::Screen::TexturePacks
+        if self.gui.screen == gui::Screen::Options
+            && self.gui.options_tab == gui::TEXTURE_PACKS_TAB
             && self.last_pack_scan.elapsed() >= Duration::from_secs(1)
             && let Err(error) = self.refresh_texture_packs()
         {
@@ -383,7 +384,9 @@ impl ApplicationHandler for App {
         if self.connecting.is_some() {
             due = due.min(update_started + Duration::from_millis(20));
         }
-        if self.gui.screen == gui::Screen::TexturePacks {
+        if self.gui.screen == gui::Screen::Options
+            && self.gui.options_tab == gui::TEXTURE_PACKS_TAB
+        {
             due = due.min(self.last_pack_scan + Duration::from_secs(1));
         }
         if let Some(music_due) = self.effects.music_deadline(now, paused) {

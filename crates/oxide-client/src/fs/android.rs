@@ -299,6 +299,120 @@ pub fn hide_system_ui() {
     });
 }
 
+/// Whether the game last asked Android to show the soft keyboard.
+pub fn soft_input_shown() -> bool {
+    SOFT_INPUT_SHOWN.load(Ordering::SeqCst)
+}
+
+/// The soft keyboard's height in physical pixels, 0 when it is down.
+/// `View.getRootWindowInsets().getInsets(WindowInsets.Type.ime())` on API 30+,
+/// falling back to the pre-30 `getSystemWindowInsetBottom` on the decor
+/// view. Best effort: 0 on any failure. Called once per frame from the
+/// game's frame loop, and only while its chat is open; it reads the
+/// current inset, it does not resize anything.
+pub fn soft_input_height() -> u32 {
+    let Some(app) = android_app() else { return 0; };
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) };
+    let Ok(result) = vm.attach_current_thread(|env| -> Result<i32, jni::errors::Error> {
+        use jni::objects::{JObject, JValue};
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr() as jni::sys::jobject) };
+        let decor = env
+            .call_method(
+                &activity,
+                jni::jni_str!("getWindow"),
+                jni::jni_sig!("()Landroid/view/Window;"),
+                &[],
+            )
+            .and_then(|v| v.l())?;
+        let decor = env
+            .call_method(
+                &decor,
+                jni::jni_str!("getDecorView"),
+                jni::jni_sig!("()Landroid/view/View;"),
+                &[],
+            )
+            .and_then(|v| v.l())?;
+        // API 30+: the IME inset. The Type constant is read from the class
+        // so a too-old runtime fails this lookup, not the process.
+        let insets = env
+            .call_method(
+                &decor,
+                jni::jni_str!("getRootWindowInsets"),
+                jni::jni_sig!("()Landroid/view/WindowInsets;"),
+                &[],
+            )
+            .and_then(|v| v.l())?;
+        if insets.is_null() {
+            return Ok(0);
+        }
+        let ime_type = env
+            .get_static_field(
+                jni::jni_str!("android/view/WindowInsets$Type"),
+                jni::jni_str!("ime"),
+                jni::jni_sig!("I"),
+            )
+            .and_then(|v| v.i())?;
+        let ime = env
+            .call_method(
+                &insets,
+                jni::jni_str!("getInsets"),
+                jni::jni_sig!("(I)Landroid/graphics/Insets;"),
+                &[JValue::Int(ime_type)],
+            )
+            .and_then(|v| v.l())?;
+        if ime.is_null() {
+            return Ok(0);
+        }
+        let bottom = env
+            .get_field(&ime, jni::jni_str!("bottom"), jni::jni_sig!("I"))
+            .and_then(|v| v.i())?;
+        Ok(bottom)
+    }) else {
+        return legacy_soft_input_height();
+    };
+    i32::max(result, 0) as u32
+}
+
+/// The pre-API-30 fallback: the decor view's bottom system inset. On a
+/// fullscreen immersive window this is the navigation-bar height, not the
+/// keyboard's, so it feeds the writing state only on old devices.
+fn legacy_soft_input_height() -> u32 {
+    let Some(app) = android_app() else { return 0; };
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) };
+    let Ok(result) = vm.attach_current_thread(|env| -> Result<i32, jni::errors::Error> {
+        use jni::objects::{JObject, JValue};
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr() as jni::sys::jobject) };
+        let decor = env
+            .call_method(
+                &activity,
+                jni::jni_str!("getWindow"),
+                jni::jni_sig!("()Landroid/view/Window;"),
+                &[],
+            )
+            .and_then(|v| v.l())?;
+        let decor = env
+            .call_method(
+                &decor,
+                jni::jni_str!("getDecorView"),
+                jni::jni_sig!("()Landroid/view/View;"),
+                &[],
+            )
+            .and_then(|v| v.l())?;
+        let bottom = env
+            .call_method(
+                &decor,
+                jni::jni_str!("getSystemWindowInsetBottom"),
+                jni::jni_sig!("()I"),
+                &[],
+            )
+            .and_then(|v| v.i())?;
+        Ok(bottom)
+    }) else {
+        return 0;
+    };
+    i32::max(result, 0) as u32
+}
+
 /// Ask Android to show the soft keyboard.
 ///
 /// winit's implicit show only wins when the input method is already showing

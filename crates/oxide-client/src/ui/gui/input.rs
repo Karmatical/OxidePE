@@ -40,6 +40,9 @@ impl Gui {
     }
     pub fn open_chat(&mut self, slash: bool) {
         self.pending_link = None;
+        self.chat_writing = false;
+        self.chat_keyboard = 0.;
+        self.chat_keyboard_seen = false;
         self.screen = Screen::Chat;
         self.opened = Instant::now();
         self.input = if slash { "/".into() } else { String::new() };
@@ -61,6 +64,9 @@ impl Gui {
             self.history.push(text.clone());
         }
         self.input.clear();
+        self.chat_writing = false;
+        self.chat_keyboard = 0.;
+        self.chat_keyboard_seen = false;
         self.screen = Screen::Game;
         self.scroll = 0;
         text
@@ -151,7 +157,9 @@ impl Gui {
         } else if self.screen == Screen::LoginSettings {
             93
         } else if matches!(self.screen, Screen::Chat | Screen::Sleep) {
-            100
+            // The chat line takes up to 128 characters, counted as characters
+            // (not UTF-16 units or bytes), so any Unicode text fits fairly.
+            128
         } else if naming && self.name_focus {
             // GuiTextField.setMaxStringLength(32) on a world's name.
             32
@@ -159,18 +167,30 @@ impl Gui {
             255
         };
         self.remove_selection();
-        let beta_only =
-            naming || matches!(self.screen, Screen::Chat | Screen::Sleep | Screen::Sign);
-        for c in text
-            .chars()
-            .filter(|&c| !c.is_control() && c != '§' && (!beta_only || beta_character(c)))
-        {
+        // Chat accepts any Unicode text; only control characters and the
+        // formatting marker `§` are refused, since the renderer would read it
+        // as a colour code. Everything else is valid UTF-8 by construction
+        // (Rust `char`s are scalar values). Naming a world and signs still
+        // take only the Beta font's characters, which is what those fields
+        // can display and what servers accept there.
+        let beta_only = naming || self.screen == Screen::Sign;
+        for c in text.chars().filter(|&c| !c.is_control() && c != '§') {
+            if beta_only && !beta_character(c) {
+                continue;
+            }
             if self.screen == Screen::LogoText
                 && !(c.is_ascii_alphanumeric() || " -.!?".contains(c))
             {
                 continue;
             }
-            if self.field().encode_utf16().count() + c.len_utf16() <= limit {
+            // The field's length counts characters, not UTF-16 units.
+            let is_chat = matches!(self.screen, Screen::Chat | Screen::Sleep);
+            let fits = if is_chat {
+                self.field().chars().count() < limit
+            } else {
+                self.field().encode_utf16().count() + c.len_utf16() <= limit
+            };
+            if fits {
                 let at = self.edit_cursor.min(self.field().len());
                 self.field().insert(at, c);
                 self.edit_cursor = at + c.len_utf8();
@@ -311,6 +331,26 @@ impl Gui {
     pub fn click(&mut self, cursor: [f32; 2], size: (u32, u32)) -> Option<Action> {
         let (scale, (w, h)) = gui_size(size);
         let p = cursor.map(|v| v / scale);
+        // Touch chat draws its own buttons and field instead of using the menu's.
+        if self.touch && self.screen == Screen::Chat && self.pending_link.is_none() {
+            if inside(p, layout::chat_cancel(w, h)) {
+                return Some(Action::ChatCancel);
+            }
+            if inside(p, layout::chat_write(w, h)) {
+                // The button writes until there is something to send.
+                return Some(if self.input.trim().is_empty() {
+                    Action::ChatWrite
+                } else {
+                    Action::ChatSend
+                });
+            }
+            // The foot line rests there too, so tapping it starts writing.
+            if inside(p, layout::chat_field(self, w, h))
+                || inside(p, [2., h - 14., w - 4., 12.])
+            {
+                return Some(Action::ChatWrite);
+            }
+        }
         if self.screen == Screen::EditServer {
             if inside(p, [w / 2. - 100., h / 2. - 44., 200., 20.]) {
                 self.focus(true);
@@ -338,8 +378,8 @@ impl Gui {
                     return again.then_some(Action::PlayWorld);
                 }
             }
-            Screen::TexturePacks => {
-                let l = crate::menus::Layout::texture_packs(w, h, self.packs.len());
+            _ if self.screen == Screen::Options && self.options_tab == TEXTURE_PACKS_TAB => {
+                let l = self.pack_layout(w, h);
                 if let Press::Slot(row, _) = self.list.press(&l, p) {
                     return Some(Action::Select(row));
                 }
@@ -373,7 +413,7 @@ impl Gui {
         }
         // The layout editor grabs a control before any button under the pointer does.
         if self.screen == Screen::TouchLayout {
-            let base = layout::editor_rects((w, h), &[[0.; 2]; 7]);
+            let base = layout::editor_rects((w, h), &[[0.; 2]; 8]);
             let rects = layout::editor_rects((w, h), &self.options.touch_offsets());
             if let Some(index) = rects.iter().position(|rect| inside(p, *rect)) {
                 self.layout_drag = Some((index, [p[0] - base[index][0], p[1] - base[index][1]]));
@@ -393,13 +433,6 @@ impl Gui {
             (button.enabled && inside(mouse, button.rect)).then_some((button, mouse))
         });
         let Some((button, mouse)) = found else {
-            // Bare panel: a finger here scrolls the list.
-            if (matches!(self.screen, Screen::Options | Screen::Performance)
-                || self.screen.is_shaders())
-                && inside(p, layout::options_panel(w, h))
-            {
-                self.options_drag = Some(p[1]);
-            }
             return None;
         };
         if let Action::Change(setting) = button.action
@@ -438,7 +471,7 @@ impl Gui {
         if self.screen == Screen::TouchLayout
             && let Some((index, grab)) = self.layout_drag
         {
-            let base = layout::editor_rects((w, h), &[[0.; 2]; 7]);
+            let base = layout::editor_rects((w, h), &[[0.; 2]; 8]);
             let [_, _, width, height] = base[index];
             let x = (p[0] - grab[0]).clamp(0., (w - width).max(0.));
             let y = (p[1] - grab[1]).clamp(18., (h - height).max(18.));
@@ -447,28 +480,13 @@ impl Gui {
             offsets[index] = [x - base[index][0], y - base[index][1]];
             return;
         }
-        if let Some(last) = self.options_drag {
-            let delta = last - p[1];
-            if delta.abs() >= 12. {
-                let steps = (delta.abs() / 24.).floor().max(1.) as usize;
-                let max = layout::options_row_count(self)
-                    .saturating_sub(layout::options_visible_rows(h));
-                self.options_scroll = if delta > 0. {
-                    (self.options_scroll + steps).min(max)
-                } else {
-                    self.options_scroll.saturating_sub(steps)
-                };
-                self.options_drag = Some(p[1]);
-            }
-            return;
-        }
         match self.screen {
             Screen::Singleplayer => {
                 let l = crate::menus::Layout::worlds(w, h, self.world_rows.len());
                 self.list.drag(&l, p[1]);
             }
-            Screen::TexturePacks => {
-                let l = crate::menus::Layout::texture_packs(w, h, self.packs.len());
+            _ if self.screen == Screen::Options && self.options_tab == TEXTURE_PACKS_TAB => {
+                let l = self.pack_layout(w, h);
                 self.list.drag(&l, p[1]);
             }
             Screen::Statistics => {
@@ -487,16 +505,30 @@ impl Gui {
         }
         self.map.release();
         self.layout_drag = None;
-        self.options_drag = None;
     }
+    /// The pack list's shape inside Options' panel (see `draw_pack_list_in_panel`).
+    pub(crate) fn pack_layout(&self, w: f32, h: f32) -> crate::menus::Layout {
+        let [px, py, pw, ph] = layout::options_panel(w, h);
+        crate::menus::Layout::texture_packs_in(
+            px + 2.,
+            py + 30.,
+            pw - 4.,
+            ph - 30. - 34.,
+            self.packs.len(),
+        )
+    }
+
     /// The wheel scrolls the world and statistics lists (Beta's only dragged).
     pub fn wheel(&mut self, notches: f32, size: (u32, u32), cursor: [f32; 2]) {
         let (scale, (w, h)) = gui_size(size);
         let p = cursor.map(|v| v / scale);
         let steps = notches.abs().round().max(1.) as usize;
-        if matches!(self.screen, Screen::Options | Screen::Performance)
-            || self.screen.is_shaders()
-        {
+        if self.screen == Screen::Options && self.options_tab == TEXTURE_PACKS_TAB {
+            let l = self.pack_layout(w, h);
+            self.list.wheel(&l, notches);
+            return;
+        }
+        if matches!(self.screen, Screen::Options | Screen::Performance) {
             if inside(p, layout::options_nav(w, h)) {
                 let visible = layout::options_nav_visible(h);
                 let max = OPTIONS_TABS.len().saturating_sub(visible);
@@ -506,23 +538,16 @@ impl Gui {
                     (self.options_nav_scroll + steps).min(max)
                 };
             } else if inside(p, layout::options_panel(w, h)) {
-                let visible = layout::options_visible_rows(h);
-                let max = layout::options_row_count(self).saturating_sub(visible);
-                self.options_scroll = if notches > 0. {
-                    self.options_scroll.saturating_sub(steps).min(max)
-                } else {
-                    (self.options_scroll + steps).min(max)
-                };
+                // The wheel turns one page at a time, like the footer buttons.
+                for _ in 0..steps {
+                    self.turn_options_page(notches < 0., h);
+                }
             }
             return;
         }
         match self.screen {
             Screen::Singleplayer => {
                 let l = crate::menus::Layout::worlds(w, h, self.world_rows.len());
-                self.list.wheel(&l, notches);
-            }
-            Screen::TexturePacks => {
-                let l = crate::menus::Layout::texture_packs(w, h, self.packs.len());
                 self.list.wheel(&l, notches);
             }
             Screen::Statistics => {

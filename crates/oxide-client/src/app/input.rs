@@ -4,8 +4,12 @@ use super::*;
 
 impl App {
     pub(super) fn left_pressed(&mut self, event_loop: &ActiveEventLoop) {
+        // Touch chat raises the keyboard from its Write/Send buttons, not from
+        // every tap.
         #[cfg(target_os = "android")]
-        if self.gui.screen.accepts_text() {
+        if self.gui.screen.accepts_text()
+            && !(self.touch.active && self.gui.screen == gui::Screen::Chat)
+        {
             crate::fs::android::show_soft_input();
         }
         if self.gui.screen == gui::Screen::EmoteEditor {
@@ -194,7 +198,7 @@ impl App {
         match self.gui.screen {
             gui::Screen::EmoteEditor => self.emote_editor_wheel(wheel_notches(delta)),
             gui::Screen::Multiplayer => self.scroll_server_list(delta),
-            gui::Screen::Singleplayer | gui::Screen::TexturePacks | gui::Screen::Statistics => {
+            gui::Screen::Singleplayer | gui::Screen::Statistics => {
                 self.scroll_list(delta)
             }
             gui::Screen::Chat | gui::Screen::Sleep => self.scroll_chat(delta),

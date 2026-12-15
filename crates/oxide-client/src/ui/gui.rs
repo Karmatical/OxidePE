@@ -11,13 +11,14 @@ const SERVER_ROW_HEIGHT: f32 = 33.;
 const SERVER_DETAILS_HEIGHT: f32 = 90.;
 const SERVER_DETAIL_LINES: usize = 6;
 /// Options' left-hand categories, in the order the player sees them.
-pub const OPTIONS_TABS: [&str; 6] = [
+pub const OPTIONS_TABS: [&str; 7] = [
     "General",
     "Touch",
     "Sounds",
     "Video",
     "Oxide",
     "Multiplayer",
+    "Texture Packs",
 ];
 pub const GENERAL_TAB: usize = 0;
 pub const TOUCH_TAB: usize = 1;
@@ -25,6 +26,7 @@ pub const SOUNDS_TAB: usize = 2;
 pub const VIDEO_TAB: usize = 3;
 pub const OXIDE_TAB: usize = 4;
 pub const MULTIPLAYER_TAB: usize = 5;
+pub const TEXTURE_PACKS_TAB: usize = 6;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Screen {
     Game,
@@ -42,8 +44,6 @@ pub enum Screen {
     TouchLayout,
     VideoSettings,
     MultiplayerSettings,
-    #[cfg(debug_assertions)]
-    Shaders,
     OxideSettings,
     MinimapSettings,
     MinimapDisplay,
@@ -84,17 +84,6 @@ pub enum Screen {
     EmoteEditor,
 }
 impl Screen {
-    fn is_shaders(self) -> bool {
-        #[cfg(debug_assertions)]
-        {
-            self == Self::Shaders
-        }
-        #[cfg(not(debug_assertions))]
-        {
-            false
-        }
-    }
-
     fn minimap_settings(self) -> Option<(&'static str, &'static [crate::settings::Setting])> {
         use crate::settings::Setting;
         Some(match self {
@@ -140,6 +129,12 @@ pub enum ChatLink {
 pub enum Action {
     OpenChatLink,
     CancelChatLink,
+    /// Touch chat: focus the field and let the platform's keyboard in.
+    ChatWrite,
+    /// Touch chat: send what was typed, like Enter does.
+    ChatSend,
+    /// Touch chat: leave the chat and go back to the game.
+    ChatCancel,
     Credits,
     CreditsDone,
     OpenCredit(&'static str),
@@ -168,23 +163,13 @@ pub enum Action {
     Options,
     /// One of the Options screen's left-hand categories.
     OptionsTab(usize),
+    /// The Options panel's page buttons at its foot: true for next, false for last.
+    OptionsPage(bool),
     TouchLayout,
     TouchLayoutDone,
     TouchLayoutReset,
     VideoSettings,
     MultiplayerSettings,
-    #[cfg(debug_assertions)]
-    Shaders,
-    #[cfg(debug_assertions)]
-    ShaderSelect(usize),
-    #[cfg(debug_assertions)]
-    ShaderOff,
-    #[cfg(debug_assertions)]
-    ShaderReload,
-    #[cfg(debug_assertions)]
-    ShaderRefresh,
-    #[cfg(debug_assertions)]
-    ShaderPage(bool),
     OxideSettings,
     MinimapSettings,
     MinimapDisplay,
@@ -265,6 +250,20 @@ pub struct Gui {
     #[cfg(debug_assertions)]
     pub debug_shaders: crate::debug_shaders::Menu,
     pub pending_link: Option<String>,
+    /// Touch play is active: chat opens as a full screen with its own buttons.
+    pub touch: bool,
+    /// Whether touch chat is writing: the Write button was tapped (or the
+    /// input line), so the typed line sits at the top under Cancel/Send and
+    /// the keyboard is asked up. It ends on Cancel/Send/Escape, or when the
+    /// real keyboard height (see `chat_keyboard`) has been seen up and then
+    /// comes back down, as the home-bar back button hides it; then the line
+    /// goes back to the foot of the screen.
+    pub chat_writing: bool,
+    /// How tall the soft keyboard is right now, in GUI pixels (0 when down).
+    pub chat_keyboard: f32,
+    /// Whether a nonzero keyboard height has been seen since writing began,
+    /// so a device whose inset reads 0 does not end writing at once.
+    pub chat_keyboard_seen: bool,
     /// File names of the screenshots chat has announced: only these lines link to the folder,
     /// so a server's look-alike message stays plain text.
     pub screenshots: Vec<String>,
@@ -298,22 +297,20 @@ pub struct Gui {
     pub scroll: usize,
     pub options_parent: Screen,
     /// The left-hand category Options shows: General, Touch, Sounds, Video, Oxide,
-    /// Multiplayer.
+    /// Multiplayer and (last) Texture Packs.
     pub options_tab: usize,
-    /// The first row shown in Options' right-hand panel, and its left-hand column.
-    pub options_scroll: usize,
+    /// The page shown in Options' right-hand panel (0-based), turned by the
+    /// `< last` / `next >` buttons at the panel's foot, and its left-hand column.
+    pub options_page: usize,
     pub options_nav_scroll: usize,
     /// The touch control being dragged in the layout editor, and where it was grabbed.
     pub layout_drag: Option<(usize, [f32; 2])>,
-    /// A finger dragging the options panel's list, at its last height.
-    pub options_drag: Option<f32>,
     pub minimap_parent: Screen,
     pub minimap_access: Option<crate::minimap::Access>,
     pub waypoint_parent: Screen,
     pub waypoint_location: Option<([i32; 3], i8)>,
     pub waypoint_rows: Vec<String>,
     pub waypoint_page: usize,
-    pub pack_parent: Screen,
     /// HowManyItems' config, and the screen its options go back to.
     pub items: crate::item_browser::Config,
     pub items_parent: Screen,
@@ -389,13 +386,8 @@ impl Gui {
             screen if screen.minimap_settings().is_some() => {
                 self.minimap_parent == Screen::Game || self.options_parent != Screen::Main
             }
-            screen if screen.is_shaders() => self.options_parent != Screen::Main,
             Screen::ItemsOptions | Screen::ItemsControls | Screen::ItemsTabs => {
                 self.items_parent == Screen::Game || self.options_parent != Screen::Main
-            }
-            Screen::TexturePacks => {
-                self.pack_parent != Screen::Main
-                    && (self.pack_parent != Screen::Options || self.options_parent != Screen::Main)
             }
             Screen::Options
             | Screen::TouchLayout
@@ -410,29 +402,30 @@ impl Gui {
             _ => false,
         }
     }
-    pub fn open_texture_packs(&mut self) {
-        self.pack_parent = self.screen;
-        self.screen = Screen::TexturePacks;
-    }
-    pub fn close_texture_packs(&mut self) {
-        self.screen = self.pack_parent;
-    }
     pub fn open_options(&mut self) {
         self.options_parent = self.screen;
         self.screen = Screen::Options;
-        self.options_scroll = 0;
+        self.options_page = 0;
         self.layout_drag = None;
-        self.options_drag = None;
     }
     /// Opens one of Options' left-hand categories.
     pub fn options_category(&mut self, tab: usize) {
         self.options_tab = tab.min(OPTIONS_TABS.len() - 1);
-        self.options_scroll = 0;
+        self.options_page = 0;
         self.screen = Screen::Options;
     }
+    /// Turns the Options panel by one page, clamped to the pages that fit at `h`.
+    pub fn turn_options_page(&mut self, forward: bool, h: f32) {
+        let page = layout::options_current_page(self, h);
+        let last = layout::options_page_count(self, h) - 1;
+        self.options_page = if forward {
+            (page + 1).min(last)
+        } else {
+            page.saturating_sub(1)
+        };
+    }
     pub fn settings_back(&mut self) {
-        self.screen = if self.screen.is_shaders()
-            || matches!(
+        self.screen = if matches!(
                 self.screen,
                 Screen::VideoSettings
                     | Screen::MultiplayerSettings
@@ -446,9 +439,8 @@ impl Gui {
         } else {
             self.options_parent
         };
-        self.options_scroll = 0;
+        self.options_page = 0;
         self.layout_drag = None;
-        self.options_drag = None;
     }
     pub fn edit_logo_text(&mut self) {
         self.screen = Screen::LogoText;
@@ -484,6 +476,10 @@ impl Gui {
             #[cfg(debug_assertions)]
             debug_shaders: Default::default(),
             pending_link: None,
+            touch: false,
+            chat_writing: false,
+            chat_keyboard: 0.,
+            chat_keyboard_seen: false,
             screenshots: Vec::new(),
             chat_link_hits: Default::default(),
             chat_max_scroll: Default::default(),
@@ -513,17 +509,15 @@ impl Gui {
             scroll: 0,
             options_parent: Screen::Main,
             options_tab: 0,
-            options_scroll: 0,
+            options_page: 0,
             options_nav_scroll: 0,
             layout_drag: None,
-            options_drag: None,
             minimap_parent: Screen::Main,
             minimap_access: None,
             waypoint_parent: Screen::Game,
             waypoint_location: None,
             waypoint_rows: Vec::new(),
             waypoint_page: 0,
-            pack_parent: Screen::Main,
             items: Default::default(),
             items_parent: Screen::Game,
             item_tabs: crate::item_browser::Config::default().tab_rows(),
@@ -603,25 +597,35 @@ fn draw_button(
     } else {
         66.
     };
-    b.sprite([x, y, bw / 2., bh], [0., sy, bw / 2., 20.], 4.);
-    b.sprite(
-        [x + bw / 2., y, bw / 2., bh],
-        [200. - bw / 2., sy, bw / 2., 20.],
-        4.,
-    );
+    // The top and bottom bevels keep their size; only the interior stretches.
+    for (dy, dh, v, vh) in [
+        (0., 3., 0., 3.),
+        (3., (bh - 6.).max(0.), 3., 14.),
+        (bh - 3., 3., 17., 3.),
+    ] {
+        b.sprite([x, y + dy, bw / 2., dh], [0., sy + v, bw / 2., vh], 4.);
+        b.sprite(
+            [x + bw / 2., y + dy, bw / 2., dh],
+            [200. - bw / 2., sy + v, bw / 2., vh],
+            4.,
+        );
+    }
     if let Some(value) = slider {
-        let offset = value * (bw - 8.);
-        // GuiSlider.mouseDragged: truncate the thumb's offset to a GUI pixel.
-        let knob = x + if matches!(
-            button.action,
-            Action::Change(Setting::Sensitivity | Setting::TouchSensitivity)
-        ) {
-            offset.trunc()
-        } else {
-            offset
-        };
-        b.sprite([knob, y, 4., bh], [0., 66., 4., 20.], 4.);
-        b.sprite([knob + 4., y, 4., bh], [196., 66., 4., 20.], 4.);
+        // A wide thumb, easy meat for a thumb on small screens: 16px of the
+        // button sprite, centred on the value (so at the ends it overhangs
+        // the track by 4px on that side and stays inside the row). The
+        // 8px top stripes are drawn through the knob's full height so the
+        // reading of the value is unchanged; the grab area is the whole
+        // row (see `slider_position`), unchanged.
+        let centre = x + 4. + value * (bw - 8.);
+        let knob = (centre - 8.).clamp(x, (x + bw - 16.).max(x));
+        let knob_w: f32 = 16.;
+        b.sprite([knob, y, knob_w / 2., bh], [0., 66., knob_w / 2., 20.], 4.);
+        b.sprite(
+            [knob + knob_w / 2., y, knob_w / 2., bh],
+            [200. - knob_w / 2., 66., knob_w / 2., 20.],
+            4.,
+        );
     }
     if let Action::ServerDetails(index) = button.action {
         let expanded = expanded_server == Some(index);
@@ -660,6 +664,40 @@ fn draw_button(
 
 /// A button taller than the 20-pixel sprite, with one colored line of label per `\n`. The
 /// sprite's top and bottom bevels keep their size; only its interior is stretched.
+/// One of the title screen's three big touch quads. The cell comes from the
+/// touchgui atlas layer: hover at x 0 under the pointer, idle at x 75, and
+/// the label sits in the cell's upper section, as on the phone UI it copies.
+fn draw_main_menu_quad(b: &mut Builder<'_>, button: &Button, mouse: [f32; 2]) {
+    let hover = button.enabled && inside(mouse, button.rect);
+    let index = match button.action {
+        Action::Multiplayer => 0,
+        Action::Singleplayer => 1,
+        Action::Options => 2,
+        _ => return,
+    };
+    let (hover_y, idle_y) = layout::MAIN_MENU_CELLS[index];
+    let (cell_x, cell_y) = if hover { (0., hover_y) } else { (75., idle_y) };
+    let [x, y, w, h] = button.rect;
+    b.sprite_layer(
+        [x, y, w, h],
+        [cell_x, cell_y, w, h],
+        layout::TOUCH_GUI_LAYER,
+    );
+    // Upper section of the texture, centred, with the button's usual label
+    // colours (yellow-ish white at rest, bright yellow under the pointer).
+    let color = if hover {
+        [1., 1., 160. / 255.]
+    } else {
+        [224. / 255.; 3]
+    };
+    b.center(
+        &button.label,
+        x + w / 2.,
+        y + (h / 4.).floor() - 4.,
+        color,
+    );
+}
+
 fn draw_two_line_button(b: &mut Builder<'_>, button: &Button, mouse: [f32; 2]) {
     let hover = button.enabled && inside(mouse, button.rect);
     let [x, y, bw, bh] = button.rect;
@@ -730,6 +768,7 @@ fn holiday_splash(date: Option<(u16, u16)>) -> Option<&'static str> {
         Some((12, 6)) => Some("Happy birthday, moderator_man!"),
         Some((12, 9)) => Some("Happy birthday, LeowFlow!"),
         Some((12, 24)) => Some("Merry X-mas!"),
+        Some((3, 16)) => Some("Happy birthday, Karmatical!"),
         Some((1, 1)) => Some("Happy new year!"),
         _ => None,
     }
