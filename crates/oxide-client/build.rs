@@ -48,7 +48,18 @@ fn build_identity() {
         .map(|status| if status.is_empty() { "false" } else { "true" });
     let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
     let env = |key: &str| std::env::var(key).unwrap_or_else(|_| "unknown".into());
-    println!("cargo:rustc-env=PE_VERSION=0.2.0");
+    // The OxidePE patch version lives in PE_VERSION so -dev and release builds share
+    // one source of truth instead of a string duplicated in the source.
+    let pe_version_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("PE_VERSION");
+    println!("cargo:rerun-if-changed={}", pe_version_path.display());
+    let pe_version = std::fs::read_to_string(&pe_version_path)
+        .unwrap_or_else(|error| panic!("reading {}: {error}", pe_version_path.display()))
+        .trim()
+        .to_owned();
+    if pe_version.is_empty() {
+        panic!("{} is empty", pe_version_path.display());
+    }
+    println!("cargo:rustc-env=PE_VERSION={pe_version}");
     for (key, value) in [
         (
             "OXIDE_GIT_REVISION",
