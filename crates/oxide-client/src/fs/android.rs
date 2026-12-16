@@ -12,8 +12,8 @@ static USER_DATA_ATTEMPTED: AtomicBool = AtomicBool::new(false);
 static ANDROID_APP: Mutex<Option<winit::platform::android::activity::AndroidApp>> = Mutex::new(None);
 
 /// The saves, texture packs and options folder created in shared storage, so the
-/// player can reach it from a file manager (for example `/sdcard/OxideLA`).
-const USER_DATA_FOLDER: &str = "OxideLA";
+/// player can reach it from a file manager (for example `/sdcard/OxidePE`).
+const USER_DATA_FOLDER: &str = "OxidePE";
 
 /// Initialize the Android app data path. Call this from `android_main` before
 /// any file operations.
@@ -65,7 +65,7 @@ fn shared_storage() -> Option<PathBuf> {
         .find(|path| path.is_dir())
 }
 
-/// Resolve, create and probe the OxideLA folder in shared storage.
+/// Resolve, create and probe the OxidePE folder in shared storage.
 fn external_user_data_path() -> Option<PathBuf> {
     let root = shared_storage()?.join(USER_DATA_FOLDER);
     std::fs::create_dir_all(&root).ok()?;

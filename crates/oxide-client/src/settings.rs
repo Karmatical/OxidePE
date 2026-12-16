@@ -21,7 +21,7 @@ pub fn offline() -> bool {
 pub fn root() -> PathBuf {
     #[cfg(target_os = "android")]
     {
-        // Saves, texture packs and options live in the shared OxideLA folder when
+        // Saves, texture packs and options live in the shared OxidePE folder when
         // storage allows it, so they can be managed from a file manager.
         if let Some(path) = crate::fs::android::user_data_path() {
             return path;

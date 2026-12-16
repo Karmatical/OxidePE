@@ -95,28 +95,18 @@ impl Default for UiAssets {
         let mut layer = RgbaImage::new(256, 256);
         image::imageops::overlay(&mut layer, &logo, 0, 0);
         layers.push(layer);
-        // The touch quads' atlas, kept in the shipped pack; without it the
-        // title quads are blank, but everything else still draws.
-        let touch = image::load_from_memory(include_bytes!("../../../assets/touchgui.png"))
-            .ok()
-            .map(|img| img.to_rgba8());
-        layers.push(touch.unwrap_or_else(|| RgbaImage::new(256, 256)));
-        // Panorama faces (layers 26-31), embedded so the menu skybox works
-        // without the downloaded pack; a pack's oxidela/background/ files
-        // replace them in load/overlay. Token fallback: opaque sky blue.
-        const PANORAMA_EMBEDDED: [&[u8]; 6] = [
-            include_bytes!("../../../assets/panorama_0.png"),
-            include_bytes!("../../../assets/panorama_1.png"),
-            include_bytes!("../../../assets/panorama_2.png"),
-            include_bytes!("../../../assets/panorama_3.png"),
-            include_bytes!("../../../assets/panorama_4.png"),
-            include_bytes!("../../../assets/panorama_5.png"),
-        ];
-        for bytes in PANORAMA_EMBEDDED {
-            let face = image::load_from_memory(bytes)
-                .ok()
-                .map(|img| img.to_rgba8())
-                .unwrap_or_else(|| RgbaImage::from_pixel(256, 256, Rgba([110, 140, 210, 255])));
+        // The touch quads' atlas and panorama faces come from the bundled
+        // textures.zip (oxidela/touchgui.png and oxidela/background/panorama_*.png)
+        // instead of loose files in assets/, so a texture pack can replace them
+        // through the normal apply_images path.
+        let touch = embedded_default_image("oxidela/touchgui.png")
+            .unwrap_or_else(|| RgbaImage::new(256, 256));
+        layers.push(touch);
+        for slot in 0..6 {
+            let name = format!("oxidela/background/panorama_{slot}.png");
+            let face = embedded_default_image(&name).unwrap_or_else(|| {
+                RgbaImage::from_pixel(256, 256, Rgba([110, 140, 210, 255]))
+            });
             layers.push(face);
         }
         for slot in 0..9 {
@@ -337,6 +327,16 @@ const FALLBACK_FONT: &[(u8, [u8; 8])] = &[
     (b'}', [24, 4, 4, 2, 4, 4, 24, 0]),
     (b'~', [0, 0, 0, 13, 22, 0, 0, 0]),
 ];
+
+
+/// Read one image from the textures.zip shipped inside the binary, so the
+/// fallback UI assets use the same names a texture pack overrides.
+fn embedded_default_image(name: &str) -> Option<RgbaImage> {
+    use std::io::Cursor;
+    let bytes = include_bytes!("../../../assets/textures.zip");
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
+    read_archive_image(&mut archive, name).ok().flatten()
+}
 
 impl UiAssets {
     fn normalize(&mut self) {

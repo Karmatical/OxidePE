@@ -141,7 +141,7 @@ fn oxide_credits_fit_title_menu() {
         (50., "https://github.com/LeowFlow"),
         (74., "https://github.com/moderatorman"),
         (98., "https://github.com/AlphaPlace-Official"),
-        (122., "https://github.com/Karmatical/OxideLA"),
+        (122., "https://github.com/Karmatical/OxidePE"),
         (150., "https://modrinth.com/resourcepack/legacypack"),
     ] {
         assert_eq!(gui.click([160., y], size), Some(Action::OpenCredit(url)));

@@ -180,7 +180,7 @@ fn credits_buttons(add: &mut Add<'_>, w: f32, h: f32) {
         ),
         (
             "Oxide Legacy Android Port by Karmatical",
-            "https://github.com/Karmatical/OxideLA",
+            "https://github.com/Karmatical/OxidePE",
         ),
     ]
     .into_iter()

@@ -3,14 +3,14 @@
 </p>
 
 ##
-**OxideLA** is a fork of the Oxide Client for Beta 1.7.3 aiming at older legacy android devices
+**OxidePE** is a fork of the Oxide Client for Beta 1.7.3 aiming at older legacy android devices
 
 
 
 ## Download
 
 For the APKs check the
-[releases page](https://github.com/Karmatical/OxideLA/releases)
+[releases page](https://github.com/Karmatical/OxidePE/releases)
 
 ## Development (Linux)
 
