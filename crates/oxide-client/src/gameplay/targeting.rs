@@ -478,24 +478,5 @@ pub fn valid_target(
     }
 }
 
-/// Target while a touch attack is held. The block/mob first touched stays
-/// selected as long as it is in reach, visible and unchanged, even when the
-/// finger pans the camera away. Once it breaks, dies or is lost, the hold
-/// follows the screen-centre aim like a held mouse button on desktop, so a
-/// held finger can sweep across several blocks without lifting.
-pub fn held_target(
-    terrain: &Terrain,
-    entities: Option<&Entities>,
-    origin: DVec3,
-    forward: DVec3,
-    now: Instant,
-    current: Option<Target>,
-) -> Option<Target> {
-    if let Some(valid) = current.and_then(|target| valid_target(terrain, entities, origin, now, target)) {
-        return Some(valid);
-    }
-    pick(terrain, entities, origin, forward, now)
-}
-
 #[cfg(test)]
 mod tests;

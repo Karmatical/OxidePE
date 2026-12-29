@@ -211,35 +211,3 @@ fn touch_assist_keeps_a_nearer_block_the_finger_actually_hits() {
     let target = pick_touch(&terrain, Some(&entities), origin, direction, now, Some(aim));
     assert!(matches!(target, Some(Target::Block(h)) if h.pos == IVec3::new(0, 0, 1)));
 }
-
-#[test]
-fn held_target_stays_sticky_then_follows_centre_after_break() {
-    let mut terrain = Terrain::empty();
-    terrain.chunks.insert((0, 0), Chunk::new());
-    let now = Instant::now();
-    terrain.set_remote_block(IVec3::new(0, 1, 2), block::STONE, 0);
-    terrain.set_remote_block(IVec3::new(2, 1, 2), block::DIRT, 0);
-    let origin = DVec3::new(0.5, 1.5, 0.5);
-    let forward = DVec3::new(0., 0., 1.);
-    let Some(Target::Block(first)) = pick(&terrain, None, origin, forward, now) else {
-        panic!("expected first block")
-    };
-    assert_eq!(first.pos, IVec3::new(0, 1, 2));
-    // Panning the camera away keeps the originally touched block selected.
-    assert_eq!(
-        held_target(
-            &terrain,
-            None,
-            origin,
-            DVec3::new(-1., 0., 0.),
-            now,
-            Some(Target::Block(first))
-        ),
-        Some(Target::Block(first))
-    );
-    // Breaking it makes the held finger follow the centre aim to the next block.
-    terrain.set_remote_block(IVec3::new(0, 1, 2), block::AIR, 0);
-    let look = (DVec3::new(2.5, 1.5, 2.5) - origin).normalize();
-    let next = held_target(&terrain, None, origin, look, now, Some(Target::Block(first)));
-    assert!(matches!(next, Some(Target::Block(h)) if h.pos.x == 2));
-}

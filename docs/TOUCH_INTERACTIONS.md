@@ -137,17 +137,25 @@ Mining and held attacks now behave like holding the desktop left mouse button:
 1. Touch-down on a block starts a 240 ms dwell. Releasing earlier is a tap;
    staying down starts mining on the touched block.
 2. Touch-down on a mob/player starts the attack immediately.
-3. Once holding, moving the finger past the 10 px slop pans the camera **and
-   keeps the attack held**. The originally touched block/mob stays selected
-   while it remains the same, in reach (4 blocks / 3 entity blocks) and
-   visible.
-4. If that block breaks or the mob dies/leaves, the still-held finger follows
-   the centre of the screen like a held mouse button, so it can start the next
-   block without lifting. The controller's normal post-break cooldown applies.
-5. Lifting the finger releases the attack. A pending tap dragged before 240 ms
-   becomes a look drag and sends no command.
+3. Once holding, any finger movement pans the camera **immediately** (no slop
+   or dead zone after the hold begins) and keeps the attack held. The target
+   is always the block/entity under the finger's current screen point: sliding
+   the thumb from one block to another switches mining to the new block right
+   away, stopping the old one and starting its damage from zero. Sliding over
+   air stops the attack until the thumb reaches a target again. The same ray,
+   4-block/3-block reach and entity assist rules apply as for a tap.
+4. When the block breaks while the finger stays on it, the same ray may select
+   the next block behind it; moving the finger over another block does the
+   same switch immediately. The controller's normal post-break cooldown
+   applies.
+5. Lifting the finger releases the attack. The 10 px slop applies only before
+   the hold begins, to tell a pending tap from a look drag; a pending tap
+   dragged before 240 ms becomes a look drag, applying the movement from the
+   press point, and sends no command.
 
-This replaces the r9 behaviour where any finger movement cancelled mining.
+This replaces the r9 behaviour where any finger movement cancelled mining, and
+the r10 behaviour where the originally touched block stayed selected even
+after the finger moved over a different block.
 
 ## Picking, assist and reach
 
@@ -160,8 +168,9 @@ This replaces the r9 behaviour where any finger movement cancelled mining.
   than the mob wins, so tapping soil beside a sheep places/uses the block.
   Dropped items, arrows, paintings, boats and minecarts never steal a ground
   tap; boats/minecarts can still be selected by the exact ray.
-- **Held target validation** checks the same block position/state and reach,
-  or the same living entity id, reach and line of sight every frame.
+- **Held target** is recalculated from the finger's current pixel every frame
+  while holding, so the block being mined is always the one the finger is on.
+  The old block stops and its damage is discarded when the target switches.
 
 ## Multiplayer and protocol compatibility
 

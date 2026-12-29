@@ -79,9 +79,10 @@ enum Finger {
     },
     /// Tap to Interact: pressed on a world target. A block waits up to
     /// HOLD_DELAY for tap (place/use) vs hold (mine); an attackable entity
-    /// starts its attack hold immediately. Once holding, moving past
-    /// TAP_SLOP pans the camera while the attack stays held; before holding,
-    /// moving past the slop cancels the pending tap into a Look.
+    /// starts its attack hold immediately. Once holding, any finger movement
+    /// pans the camera immediately while the attack stays held (no dead zone),
+    /// and the target follows the block/entity under the finger; before
+    /// holding, moving past the slop cancels the pending tap into Look.
     Interact {
         origin: [f32; 2],
         at: [f32; 2],
@@ -89,7 +90,6 @@ enum Finger {
         target: Option<targeting::Target>,
         action: InteractAction,
         holding: bool,
-        dragging: bool,
     },
 }
 
@@ -395,29 +395,6 @@ impl App {
         )
     }
 
-    /// The target for a finger that is holding the attack down: keep the
-    /// touched block/mob while it is valid, otherwise follow the centre aim
-    /// so panning sweeps across the next block (desktop hold behaviour).
-    fn touch_held_target(
-        &self,
-        current: Option<targeting::Target>,
-    ) -> Option<targeting::Target> {
-        let terrain = self
-            .remote
-            .as_ref()
-            .map(|session| &session.terrain)
-            .or(self.offline.as_ref())?;
-        let entities = self.remote.as_ref().map(|session| &session.entities);
-        targeting::held_target(
-            terrain,
-            entities,
-            self.camera.eye(),
-            self.camera.forward().as_dvec3(),
-            web_time::Instant::now(),
-            current,
-        )
-    }
-
     /// The held hotbar stack, for deciding whether a tap is an attack, a
     /// right-click on an entity, or a right-click in empty air.
     fn touch_held_id(&self) -> Option<u16> {
@@ -546,10 +523,11 @@ impl App {
             self.left_pressed(event_loop);
             return;
         }
-        // Attack held: keep the same target while it exists; after it breaks
-        // or dies, aim at the centre of the screen so the same held finger can
-        // mine/attack the next one without lifting.
-        let next = self.touch_held_target(target);
+        // Attack held: the target follows the finger's current pixel, so
+        // sliding the thumb from one block to another switches mining to the
+        // block actually under the thumb (and stops when the thumb is over
+        // air). The camera pan happens in touch_move as before.
+        let next = self.touch_pick(at);
         self.touch_target = next;
         self.target = next;
         if let Some(Finger::Interact { target, .. }) = self.touch.fingers.get_mut(&id) {
@@ -678,7 +656,6 @@ impl App {
                                     target: None,
                                     action: InteractAction::AirUse,
                                     holding: false,
-                                    dragging: false,
                                 },
                             );
                             return;
@@ -699,7 +676,6 @@ impl App {
                                 target: Some(target),
                                 action: InteractAction::Attack,
                                 holding: true,
-                                dragging: false,
                             },
                         );
                         self.left_pressed(event_loop);
@@ -717,7 +693,6 @@ impl App {
                                 target: Some(target),
                                 action: InteractAction::Block,
                                 holding: false,
-                                dragging: false,
                             },
                         );
                         return;
@@ -739,7 +714,6 @@ impl App {
                         target: None,
                         action: InteractAction::AirUse,
                         holding: false,
-                        dragging: false,
                     },
                 );
                 return;
@@ -756,55 +730,41 @@ impl App {
     fn touch_move(&mut self, id: u64, to: [f32; 2]) {
         let unit = self.canvas_pixels_per_css();
         if let Some(Finger::Interact {
-            origin,
-            at,
-            holding,
-            dragging,
-            ..
+            origin, at, holding, ..
         }) = self.touch.fingers.get(&id)
         {
-            let (origin, at, holding, dragging) = (*origin, *at, *holding, *dragging);
+            let (origin, at, holding) = (*origin, *at, *holding);
             let slop = TAP_SLOP * unit;
             let moved = (to[0] - origin[0]).hypot(to[1] - origin[1]);
             if holding {
-                // Once the attack is held, dragging pans the camera while it
-                // stays held; it never cancels mining/attacking. The first
-                // past-slop move is applied from the press point so the view
-                // responds immediately.
-                let look = if dragging {
-                    let dx = (to[0] - at[0]) / unit;
-                    let dy = (to[1] - at[1]) / unit;
-                    Some((dx, dy))
-                } else if moved > slop {
-                    let dx = (to[0] - origin[0]) / unit;
-                    let dy = (to[1] - origin[1]) / unit;
-                    if let Some(Finger::Interact { dragging, .. }) =
-                        self.touch.fingers.get_mut(&id)
-                    {
-                        *dragging = true;
-                    }
-                    Some((dx, dy))
-                } else {
-                    None
-                };
+                // Once the attack is held, every movement pans the camera
+                // immediately while the attack stays held. There is no
+                // slop/dead zone here (r11): waiting for TAP_SLOP after
+                // mining had begun made panning hitch and jump.
                 if let Some(Finger::Interact { at, .. }) = self.touch.fingers.get_mut(&id) {
                     *at = to;
                 }
-                if let Some((dx, dy)) = look
-                    && self.touch_in_game()
-                    && self.captured
-                {
+                if self.touch_in_game() && self.captured {
+                    let dx = f64::from((to[0] - at[0]) / unit);
+                    let dy = f64::from((to[1] - at[1]) / unit);
                     let factor = self.gui.options.touch_factor();
-                    self.camera.look(f64::from(dx) * factor, f64::from(dy) * factor);
+                    self.camera.look(dx * factor, dy * factor);
                 }
                 return;
             }
             if moved > slop {
                 // A pending tap dragged before the dwell is a look gesture,
-                // not a tap/mining order.
+                // not a tap/mining order. Apply the movement made from the
+                // press point so the camera does not lose those first pixels.
                 self.touch.interact = None;
                 self.touch_target = None;
                 self.touch.fingers.insert(id, Finger::Look { last: to });
+                if self.touch_in_game() && self.captured {
+                    let dx = f64::from((to[0] - origin[0]) / unit);
+                    let dy = f64::from((to[1] - origin[1]) / unit);
+                    let factor = self.gui.options.touch_factor();
+                    self.camera.look(dx * factor, dy * factor);
+                }
                 return;
             }
             if let Some(Finger::Interact { at, .. }) = self.touch.fingers.get_mut(&id) {

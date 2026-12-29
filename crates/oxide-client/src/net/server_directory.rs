@@ -100,9 +100,16 @@ pub fn parse_api(json: &str) -> Result<Directory> {
     })
 }
 /// The web build makes no catalogue request (no HTTP client there); the list stays empty.
-#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+#[cfg(target_arch = "wasm32")]
 fn get_api() -> Result<String> {
     anyhow::bail!("The server catalogue is not available in the web build")
+}
+/// Android uses the platform HTTPS stack through JNI, so no TLS library is
+/// bundled in the APK. Android 7.1.1+ trusts the API's Let's Encrypt chain.
+#[cfg(target_os = "android")]
+fn get_api() -> Result<String> {
+    let bytes = crate::net::android_http::get(SOURCE, LIMIT)?;
+    Ok(String::from_utf8(bytes)?)
 }
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 fn get_api() -> Result<String> {
