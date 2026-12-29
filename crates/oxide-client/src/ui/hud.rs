@@ -154,6 +154,11 @@ pub struct Hud {
     pub on_fire: bool,
     pub health: i16,
     pub cursor: [f32; 2],
+    /// Where the inventory paper doll looks; None is the neutral frontal pose.
+    pub portrait_cursor: Option<[f32; 2]>,
+    /// Physical pixels to raise the bottom hotbar cluster (touch spacing from
+    /// Android's gesture inset); zero keeps the vanilla bottom-row layout.
+    pub hotbar_lift: f32,
     pub look: Option<crate::player_appearance::Look>,
     pub third_person: bool,
     pub sleeping: bool,
@@ -161,6 +166,9 @@ pub struct Hud {
     pub sleep_timer: i32,
     pub air: Option<i16>,
     pub show_debug: bool,
+    /// Minimal FPS counter without the full F3 overlay.
+    pub fps_only: bool,
+    pub fps: f32,
     pub flight_speed: Option<u16>,
     pub debug: crate::debug_overlay::DebugOverlay,
     /// How far into a portal the player is, this frame.
@@ -239,7 +247,8 @@ impl Hud {
             (size.0 as f32 / scale as f32).ceil(),
             (size.1 as f32 / scale as f32).ceil(),
         );
-        let (left, bottom) = ((w / 2.).floor() - 91., h - 22.);
+        let lift = self.hotbar_lift / scale as f32;
+        let (left, bottom) = ((w / 2.).floor() - 91., h - 22. - lift);
         let mut b = Builder {
             mesh: Mesh::default(),
             scale: scale as f32,
@@ -288,7 +297,7 @@ impl Hud {
         b.sprite(
             [
                 left - 1. + f32::from(inventory.selected) * 20.,
-                h - 23.,
+                h - 23. - lift,
                 24.,
                 22.,
             ],
@@ -306,7 +315,7 @@ impl Hud {
             } else {
                 0
             };
-            let pos = [left + heart as f32 * 8., h - 32. + jitter as f32, 9., 9.];
+            let pos = [left + heart as f32 * 8., h - 32. + jitter as f32 - lift, 9., 9.];
             b.sprite(pos, [if blink { 25. } else { 16. }, 0., 9., 9.], 5.);
             let threshold = (heart * 2 + 1) as i16;
             if blink && self.previous_health >= threshold {
@@ -339,7 +348,7 @@ impl Hud {
             let total = (f32::from(air) * 10. / 300.).ceil().max(0.) as u32;
             for i in 0..total.min(10) {
                 b.sprite(
-                    [left + i as f32 * 8., h - 41., 9., 9.],
+                    [left + i as f32 * 8., h - 41. - lift, 9., 9.],
                     [if i < full { 16. } else { 25. }, 18., 9., 9.],
                     5.,
                 );
@@ -349,7 +358,7 @@ impl Hud {
             for i in 0..10 {
                 let threshold = i * 2 + 1;
                 b.sprite(
-                    [left + 182. - i as f32 * 8. - 9., h - 32., 9., 9.],
+                    [left + 182. - i as f32 * 8. - 9., h - 32. - lift, 9., 9.],
                     [
                         if armor > threshold {
                             34.
@@ -371,7 +380,7 @@ impl Hud {
                 continue;
             };
             let x = left + 3. + slot as f32 * 20.;
-            let y = h - 19.;
+            let y = h - 19. - lift;
             let start = b.mesh.vertices.len();
             b.item(*stack, x, y);
             let remaining = inventory.pickup_remaining(slot, web_time::Instant::now());
@@ -416,6 +425,13 @@ impl Hud {
         }
         if self.show_debug {
             self.debug.build(&mut b, size, (w, h));
+        } else if self.fps_only {
+            b.text(
+                &format!("{} fps", (self.fps + 0.5).floor() as i32),
+                2.,
+                2.,
+                [1.; 3],
+            );
         }
         // GuiIngame.renderGameOverlay: the record's name over the hotbar, fading out over its
         // last second and turning through the colours.
@@ -426,7 +442,7 @@ impl Hud {
             b.text(
                 &self.record.0,
                 (w / 2.).floor() - (width / 2.).floor(),
-                h - 52.,
+                h - 52. - lift,
                 hsb(self.record.1 / 50., 0.7, 0.6),
             );
             for vertex in &mut b.mesh.vertices[start..] {
@@ -497,9 +513,14 @@ impl Hud {
                 );
             }
             if window.kind == 4 {
-                let pose = crate::entity_mesh::PortraitPose::from_cursor(
-                    left + 51. - (self.cursor[0] / scale as f32).floor(),
-                    top + 25. - (self.cursor[1] / scale as f32).floor(),
+                let pose = self.portrait_cursor.map_or_else(
+                    crate::entity_mesh::PortraitPose::default,
+                    |cursor| {
+                        crate::entity_mesh::PortraitPose::from_cursor(
+                            left + 51. - (cursor[0] / scale as f32).floor(),
+                            top + 25. - (cursor[1] / scale as f32).floor(),
+                        )
+                    },
                 );
                 let mut doll = crate::entity_mesh::portrait_with_fire(
                     inventory,

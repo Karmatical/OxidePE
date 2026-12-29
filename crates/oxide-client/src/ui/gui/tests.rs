@@ -1031,8 +1031,9 @@ fn cache_clear_disabled_while_working() {
     );
     assert!(!gui.release_slider(), "camera drag applies live and does not save");
     gui.options_category(MULTIPLAYER_TAB);
-    // Make the helper turn pages until the row shows, as a player would.
-    gui.options_page = 1;
+    // The username editor joins the Multiplayer tab, so the two extra rows sit
+    // on the last page at this height. Make the helper turn there as a player would.
+    gui.options_page = 2;
     let cosmetics = at(
         &gui,
         Action::Change(crate::settings::Setting::DisableOsmCosmetics),
@@ -1043,7 +1044,6 @@ fn cache_clear_disabled_while_working() {
             crate::settings::Setting::DisableOsmCosmetics
         ))
     );
-    gui.options_page = 2;
     let cache = at(&gui, Action::ClearAppearanceCache);
     assert_eq!(gui.click(cache, (320, 240)), Some(Action::ClearAppearanceCache));
     gui.appearance_cache_busy = true;
@@ -1062,6 +1062,122 @@ fn cache_clear_disabled_while_working() {
             .iter()
             .any(|b| b.action == Action::ClearAppearanceCache)
     );
+}
+
+#[test]
+fn username_is_edited_from_the_multiplayer_tab() {
+    let mut gui = Gui::new(true);
+    gui.open_options();
+    gui.options_category(MULTIPLAYER_TAB);
+    let row = buttons(&gui, 320., 240.)
+        .into_iter()
+        .find(|b| b.action == Action::EditUsername)
+        .expect("Multiplayer tab shows the username editor");
+    assert!(row.label.starts_with("Username: "));
+    let at = [row.rect[0] + 4., row.rect[1] + 4.];
+    assert_eq!(gui.click(at, (320, 240)), Some(Action::EditUsername));
+    gui.edit_username();
+    gui.select_all();
+    gui.text("Alex");
+    gui.finish_username(true);
+    assert_eq!(gui.options.username, "Alex");
+    assert_eq!(gui.screen, Screen::Options);
+    assert_eq!(gui.options_tab, MULTIPLAYER_TAB);
+}
+#[test]
+fn username_is_also_in_the_multiplayer_menu() {
+    let mut gui = Gui::new(true);
+    gui.screen = Screen::Multiplayer;
+    let row = buttons(&gui, 320., 240.)
+        .into_iter()
+        .find(|b| b.action == Action::EditUsername)
+        .expect("server list has a compact Username button");
+    assert!(row.rect[0] + row.rect[2] <= 320. && row.rect[2] <= 100.);
+    assert_eq!(
+        gui.click([row.rect[0] + 4., row.rect[1] + 4.], (320, 240)),
+        Some(Action::EditUsername)
+    );
+    gui.edit_username();
+    assert_eq!(gui.screen, Screen::Username);
+    gui.finish_username(false);
+    assert_eq!(gui.screen, Screen::Multiplayer);
+    gui.edit_username();
+    gui.select_all();
+    gui.text("Alex");
+    gui.finish_username(true);
+    assert_eq!(gui.options.username, "Alex");
+    assert_eq!(gui.screen, Screen::Multiplayer);
+}
+#[test]
+fn touch_shift_setting_is_in_oxide_options() {
+    use crate::settings::Setting;
+    let mut gui = Gui::new(true);
+    gui.open_options();
+    gui.options_category(OXIDE_TAB);
+    gui.options_page = 1;
+    let row = buttons(&gui, 320., 240.)
+        .into_iter()
+        .find(|b| b.action == Action::Change(Setting::TouchShift))
+        .expect("Oxide tab has the touch Shift mode");
+    assert_eq!(row.label, "Touch Shift: Hold");
+    assert_eq!(
+        gui.click([row.rect[0] + 4., row.rect[1] + 4.], (320, 240)),
+        Some(Action::Change(Setting::TouchShift))
+    );
+    gui.options.change(Setting::TouchShift);
+    assert_eq!(gui.options.touch_shift, crate::settings::ShiftMode::Toggle);
+    assert_eq!(gui.options.label(Setting::TouchShift), "Touch Shift: Toggle");
+}
+#[test]
+fn auto_jump_setting_is_in_touch_options() {
+    use crate::settings::Setting;
+    let mut gui = Gui::new(true);
+    gui.open_options();
+    gui.options_category(TOUCH_TAB);
+    let row = buttons(&gui, 320., 240.)
+        .into_iter()
+        .find(|b| b.action == Action::Change(Setting::AutoJump))
+        .expect("Touch tab has the Auto Jump toggle");
+    assert_eq!(row.label, "Auto Jump: ON");
+    assert_eq!(
+        gui.click([row.rect[0] + 4., row.rect[1] + 4.], (320, 240)),
+        Some(Action::Change(Setting::AutoJump))
+    );
+    gui.options.change(Setting::AutoJump);
+    assert!(!gui.options.auto_jump);
+    assert_eq!(gui.options.label(Setting::AutoJump), "Auto Jump: OFF");
+}
+#[test]
+fn touch_hotbar_spacing_options_work() {
+    use crate::settings::Setting;
+    let mut gui = Gui::new(true);
+    gui.open_options();
+    gui.options_category(TOUCH_TAB);
+    let buttons = buttons(&gui, 320., 240.);
+    let lift = buttons
+        .iter()
+        .find(|b| b.action == Action::Change(Setting::TouchHotbarLift))
+        .expect("Touch tab has the hotbar lift option");
+    assert_eq!(lift.label, "Hotbar Lift: 24 px");
+    let size = buttons
+        .iter()
+        .find(|b| b.action == Action::Change(Setting::TouchHotbarSize))
+        .expect("Touch tab has the hotbar touch size option");
+    assert_eq!(size.label, "Hotbar Touch Size: 100%");
+    assert_eq!(
+        gui.click([lift.rect[0] + 4., lift.rect[1] + 4.], (320, 240)),
+        Some(Action::Change(Setting::TouchHotbarLift))
+    );
+    gui.options.change(Setting::TouchHotbarLift);
+    assert_eq!(gui.options.touch_hotbar_lift, 48);
+    assert_eq!(gui.options.label(Setting::TouchHotbarLift), "Hotbar Lift: 48 px");
+    gui.options.change(Setting::TouchHotbarLift);
+    gui.options.change(Setting::TouchHotbarLift);
+    assert_eq!(gui.options.touch_hotbar_lift, 0);
+    assert_eq!(gui.options.label(Setting::TouchHotbarLift), "Hotbar Lift: Off");
+    gui.options.change(Setting::TouchHotbarSize);
+    assert_eq!(gui.options.touch_hotbar_size, 125);
+    assert_eq!(gui.options.label(Setting::TouchHotbarSize), "Hotbar Touch Size: 125%");
 }
 #[test]
 fn settings_menus_fit() {
@@ -2043,8 +2159,13 @@ fn touch_layout_editor_moves_its_controls() {
     let [x, y, width, height] = rects[0];
     let grab = [x + width / 2., y + height / 2.];
     assert_eq!(gui.click(grab, size), None);
-    assert!(gui.layout_drag.is_some());
+    // A press alone is not a drag: the dead zone protects taps and selection.
+    assert!(gui.layout_drag.is_none());
+    assert!(gui.layout_press.is_some());
+    gui.drag([grab[0] + 3., grab[1] + 3.], size);
+    assert_eq!(gui.options.touch_offsets()[0], [0., 0.]);
     gui.drag([grab[0] - 30., grab[1] - 20.], size);
+    assert!(gui.layout_drag.is_some());
     assert_eq!(gui.options.touch_offsets()[0], [-30., -20.]);
     gui.release();
     assert!(gui.layout_drag.is_none());
@@ -2056,6 +2177,75 @@ fn touch_layout_editor_moves_its_controls() {
     let moved = super::layout::editor_rects((320., 240.), &gui.options.touch_offsets());
     assert_eq!(moved[0][0], 0.);
     assert_eq!(moved[0][1], 18.);
+    gui.release();
+    // A tap toggles selection; selected controls move together.
+    gui.options.reset_touch_layout();
+    gui.layout_selected = 0;
+    let rects = super::layout::editor_rects((320., 240.), &gui.options.touch_offsets());
+    for index in [0, 2] {
+        let [x, y, w, h] = rects[index];
+        gui.click([x + w / 2., y + h / 2.], size);
+        gui.release();
+    }
+    assert_eq!(gui.layout_selected & 0b101, 0b101);
+    let [x, y, w, h] = rects[0];
+    gui.click([x + w / 2., y + h / 2.], size);
+    gui.drag([x + w / 2. + 20., y + h / 2. + 10.], size);
+    let both = gui.options.touch_offsets();
+    assert_eq!(both[0], [20., 10.]);
+    assert_eq!(both[2], [20., 10.]);
+    gui.release();
+    // Snap rounds the dragged control's top-left to the chosen grid.
+    gui.options.reset_touch_layout();
+    gui.options.touch_snap = crate::settings::SnapGrid::Medium;
+    gui.layout_selected = 0;
+    let rects = super::layout::editor_rects((320., 240.), &gui.options.touch_offsets());
+    let [x, y, w, h] = rects[0];
+    gui.click([x + w / 2., y + h / 2.], size);
+    gui.drag([x + w / 2. + 25., y + h / 2. + 25.], size);
+    let snapped = super::layout::editor_rects((320., 240.), &gui.options.touch_offsets());
+    assert_eq!(snapped[0][0] % 16., 0.);
+    assert_eq!(snapped[0][1] % 16., 0.);
+    gui.release();
+    gui.options.touch_snap = crate::settings::SnapGrid::Off;
+    // Chat (old index 7) is draggable without truncating the offsets vector.
+    gui.options.reset_touch_layout();
+    let rects = super::layout::editor_rects((320., 240.), &gui.options.touch_offsets());
+    let [x, y, w, h] = rects[7];
+    gui.click([x + w / 2., y + h / 2.], size);
+    gui.drag([x + w / 2. - 20., y + h / 2. + 20.], size);
+    assert_eq!(gui.options.touch_offsets()[7], [-20., 20.]);
+    assert_eq!(gui.options.touch_layout.len(), crate::settings::TOUCH_CONTROLS);
+    gui.release();
+    // Drop is editable in the gameplay view; Shift and Close live in the
+    // inventory view, so Shift no longer overlaps the walk pad.
+    assert_eq!(super::layout::EDITOR_CONTROLS[8], "Drop");
+    assert_eq!(super::layout::EDITOR_CONTROLS[9], "Shift");
+    assert_eq!(super::layout::EDITOR_CONTROLS[10], "Close");
+    assert!(super::layout::editor_visible(crate::ui::gui::LayoutView::Gameplay, 8));
+    assert!(!super::layout::editor_visible(crate::ui::gui::LayoutView::Gameplay, 9));
+    assert!(!super::layout::editor_visible(crate::ui::gui::LayoutView::Gameplay, 10));
+    assert!(super::layout::editor_visible(crate::ui::gui::LayoutView::Inventory, 9));
+    assert!(super::layout::editor_visible(crate::ui::gui::LayoutView::Inventory, 10));
+    let view = buttons(&gui, 320., 240.)
+        .into_iter()
+        .find(|button| {
+            button.action
+                == Action::TouchLayoutView(crate::ui::gui::LayoutView::Inventory)
+        })
+        .expect("layout editor has an Inventory view tab");
+    assert_eq!(view.label, "Inventory");
+    gui.layout_view = crate::ui::gui::LayoutView::Inventory;
+    gui.layout_selected = 0;
+    let rects = super::layout::editor_rects((320., 240.), &gui.options.touch_offsets());
+    assert_eq!(rects[10][1], 64., "Close starts below the top-left options");
+    for index in [9, 10] {
+        let [x, y, w, h] = rects[index];
+        gui.click([x + w / 2., y + h / 2.], size);
+        gui.drag([x + w / 2. + 20., y + h / 2. + 20.], size);
+        assert_eq!(gui.options.touch_offsets()[index], [20., 20.]);
+        gui.release();
+    }
     // Reset is its own button below the controls.
     let reset = buttons(&gui, 320., 240.)
         .into_iter()
@@ -2068,4 +2258,9 @@ fn touch_layout_editor_moves_its_controls() {
         ),
         Some(Action::TouchLayoutReset)
     );
+    let snap = buttons(&gui, 320., 240.)
+        .into_iter()
+        .find(|button| button.action == Action::TouchLayoutSnap)
+        .unwrap();
+    assert!(snap.label.starts_with("Snap: "));
 }

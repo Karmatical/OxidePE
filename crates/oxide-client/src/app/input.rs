@@ -438,9 +438,17 @@ impl App {
                         || self.keys.contains(&KeyCode::ShiftRight)) =>
             {
                 self.hud.debug.detailed = !self.hud.debug.detailed;
-                self.show_performance |= self.hud.debug.detailed;
+                if self.hud.debug.detailed {
+                    self.gui.options.f3_overlay = settings::F3Mode::Full;
+                }
+                self.persist_options();
             }
-            KeyCode::F3 => self.show_performance = !self.show_performance,
+            KeyCode::F3 => {
+                // The same cycle as the Oxide Settings row, so Android's lack
+                // of an F3 key is not a missing feature.
+                self.gui.options.f3_overlay = self.gui.options.f3_overlay.next();
+                self.persist_options();
+            }
             KeyCode::F5 => self.perspective = self.perspective.next(),
             KeyCode::Escape => {
                 let container = self

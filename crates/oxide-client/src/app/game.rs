@@ -337,6 +337,8 @@ impl App {
                 strafe: (axis(KeyCode::KeyA, KeyCode::KeyD) + self.pad.strafe).clamp(-1., 1.),
                 jump: self.pad.jump || movement_keys.contains(&KeyCode::Space),
                 sneak: self.sneaking(),
+                // Touch-only: desktop keyboard/mouse movement keeps vanilla behaviour.
+                auto_jump: self.gui.options.auto_jump && self.touch_active(),
             }
         } else {
             player::Input::default()
@@ -720,13 +722,13 @@ impl App {
         Ok(())
     }
     pub(super) fn window_click(&mut self, button: u8) {
+        let shift = self.inventory_shift();
         if let Some(s) = &mut self.remote
             && let Some(w) = &s.inventory.window
         {
             let size = self.window.as_ref().map(|w| w.inner_size()).unwrap();
             let slot = hud::window_slot(w, self.cursor, (size.width, size.height));
-            s.inventory
-                .pointer_down(slot, button, self.gui.options.sneaking(&self.keys));
+            s.inventory.pointer_down(slot, button, shift);
             if let Err(e) = s.send_inventory_clicks() {
                 eprintln!("Container click failed: {e:#}");
             }

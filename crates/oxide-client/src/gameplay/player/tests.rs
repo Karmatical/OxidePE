@@ -902,3 +902,131 @@ fn alpha_movement() {
     assert!((top - 1.375).abs() < 1e-9 && dip >= 0.5, "{top} {dip}");
     assert!(end.y == 1. && end.z > 8.5, "{end}");
 }
+
+
+#[test]
+fn auto_jump_climbs_one_block_preemptively() {
+    let mut terrain = floor();
+    terrain.set_remote_block(IVec3::new(8, 1, 6), block::STONE, 0);
+    let mut player = Player::new(DVec3::new(8.5, 1.0, 4.5));
+    let mut jumped_at = None;
+    let mut highest = player.feet.y;
+    let mut furthest = player.feet.z;
+    for _ in 0..50 {
+        player.advance(
+            TICK,
+            &terrain,
+            Input {
+                forward: 1.0,
+                auto_jump: true,
+                ..Default::default()
+            },
+            0.0,
+        );
+        highest = highest.max(player.feet.y);
+        furthest = furthest.max(player.feet.z);
+        if jumped_at.is_none() && player.velocity.y > 0.3 {
+            jumped_at = Some(player.feet.z);
+        }
+    }
+    let z = jumped_at.expect("walking into a one-block step should auto-jump");
+    // The block face is z = 6.0 and the player's front is 0.3 ahead of their
+    // centre, so a jump starting before z = 5.7 is early enough to clear it
+    // rather than waiting for the collision.
+    assert!(z < 5.7, "jump started too late, at z={z}");
+    assert!(highest > 1.5, "never left the ground: {highest}");
+    assert!(furthest > 6.5, "blocked by the step: stopped at z={furthest}");
+}
+
+#[test]
+fn auto_jump_ignores_two_block_wall() {
+    let mut terrain = floor();
+    for y in 1..=2 {
+        terrain.set_remote_block(IVec3::new(8, y, 6), block::STONE, 0);
+    }
+    let mut player = Player::new(DVec3::new(8.5, 1.0, 4.5));
+    let mut highest = player.feet.y;
+    for _ in 0..40 {
+        player.advance(
+            TICK,
+            &terrain,
+            Input {
+                forward: 1.0,
+                auto_jump: true,
+                ..Default::default()
+            },
+            0.0,
+        );
+        highest = highest.max(player.feet.y);
+        assert!(player.velocity.y <= 0.05, "jumped at a two-block wall");
+    }
+    assert!(highest <= 1.05, "climbed a two-block wall: {highest}");
+    assert!(player.feet.z < 5.8, "walked into a two-block wall");
+}
+
+#[test]
+fn auto_jump_ignores_block_without_headroom() {
+    let mut terrain = floor();
+    terrain.set_remote_block(IVec3::new(8, 1, 6), block::STONE, 0);
+    // Two blocks of space between the step top and this overhang would be
+    // needed to stand up; the player's 1.8-high body does not fit under y=3.
+    terrain.set_remote_block(IVec3::new(8, 3, 6), block::STONE, 0);
+    let mut player = Player::new(DVec3::new(8.5, 1.0, 4.5));
+    for _ in 0..40 {
+        player.advance(
+            TICK,
+            &terrain,
+            Input {
+                forward: 1.0,
+                auto_jump: true,
+                ..Default::default()
+            },
+            0.0,
+        );
+        assert!(player.velocity.y <= 0.05, "jumped under a blocking overhang");
+    }
+    assert!(player.feet.z < 5.8, "moved through a blocked landing");
+}
+
+#[test]
+fn auto_jump_ignores_block_beside_path() {
+    let mut terrain = floor();
+    terrain.set_remote_block(IVec3::new(7, 1, 6), block::STONE, 0);
+    let mut player = Player::new(DVec3::new(8.5, 1.0, 4.5));
+    let mut furthest = player.feet.z;
+    for _ in 0..40 {
+        player.advance(
+            TICK,
+            &terrain,
+            Input {
+                forward: 1.0,
+                auto_jump: true,
+                ..Default::default()
+            },
+            0.0,
+        );
+        furthest = furthest.max(player.feet.z);
+        assert!(player.velocity.y <= 0.05, "jumped for a block beside the path");
+    }
+    assert!(furthest > 7.0, "did not walk past the side block: {furthest}");
+}
+
+#[test]
+fn auto_jump_requires_the_input_flag() {
+    let mut terrain = floor();
+    terrain.set_remote_block(IVec3::new(8, 1, 6), block::STONE, 0);
+    let mut player = Player::new(DVec3::new(8.5, 1.0, 4.5));
+    for _ in 0..30 {
+        player.advance(
+            TICK,
+            &terrain,
+            Input {
+                forward: 1.0,
+                ..Default::default()
+            },
+            0.0,
+        );
+        assert!(player.velocity.y <= 0.05, "auto-jumped while disabled");
+    }
+    assert!(player.feet.z < 5.8, "walked through the step while disabled");
+}

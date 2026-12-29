@@ -13,8 +13,9 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    time::Duration,
 };
+#[cfg(not(target_os = "android"))]
+use std::time::Duration;
 
 pub const SOURCE: &str = "http://resourceproxy.pymcl.net/MinecraftResources/";
 /// Written once every listed file is present, so later launches stay offline.
@@ -106,28 +107,100 @@ pub fn start(root: PathBuf) -> Option<mpsc::Receiver<()>> {
     Some(rx)
 }
 
-fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(120)))
-        .max_redirects(0)
-        .build()
-        .into()
+/// One read-only HTTP client. Desktop keeps ureq; Android uses a tiny HTTP/1.0
+/// GET so the APK does not carry rustls and ring just for the plain-HTTP sound
+/// mirror. Both fetch at most `limit` bytes and never follow redirects.
+#[cfg(not(target_os = "android"))]
+struct Downloader(ureq::Agent);
+
+#[cfg(not(target_os = "android"))]
+impl Downloader {
+    fn new() -> Self {
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(120)))
+            .max_redirects(0)
+            .build()
+            .into();
+        Self(agent)
+    }
+
+    fn get(&self, url: &str, limit: u64) -> Result<Vec<u8>> {
+        let mut response = self.0.get(url).call()?;
+        let mut data = Vec::new();
+        response
+            .body_mut()
+            .as_reader()
+            .take(limit + 1)
+            .read_to_end(&mut data)?;
+        ensure!(data.len() as u64 <= limit, "response too large");
+        Ok(data)
+    }
 }
 
-fn get(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>> {
-    let mut response = agent.get(url).call()?;
-    let mut data = Vec::new();
-    response
-        .body_mut()
-        .as_reader()
-        .take(limit + 1)
-        .read_to_end(&mut data)?;
-    ensure!(data.len() as u64 <= limit, "response too large");
-    Ok(data)
+#[cfg(target_os = "android")]
+struct Downloader;
+
+#[cfg(target_os = "android")]
+impl Downloader {
+    fn new() -> Self {
+        Self
+    }
+
+    fn get(&self, url: &str, limit: u64) -> Result<Vec<u8>> {
+        use std::io::Write;
+        use std::net::{TcpStream, ToSocketAddrs};
+        use std::time::Duration;
+
+        let rest = url
+            .strip_prefix("http://")
+            .context("only plain http mirrors are supported")?;
+        let (authority, path) = rest.split_once('/').map_or((rest, "/"), |(a, p)| (a, p));
+        let (host, port) = authority.split_once(':').unwrap_or((authority, "80"));
+        let address = format!("{host}:{port}");
+        let mut last_error = None;
+        let mut stream = None;
+        for addr in address
+            .to_socket_addrs()
+            .with_context(|| format!("resolving {address}"))?
+        {
+            match TcpStream::connect_timeout(&addr, Duration::from_secs(10)) {
+                Ok(connected) => {
+                    stream = Some(connected);
+                    break;
+                }
+                Err(error) => last_error = Some(error),
+            }
+        }
+        let mut stream = stream.with_context(|| format!("connecting to {address}: {last_error:?}"))?;
+        stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+        write!(
+            stream,
+            "GET /{path} HTTP/1.0\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+        )?;
+        let mut raw = Vec::new();
+        stream
+            .take(limit + 64 * 1024 + 1)
+            .read_to_end(&mut raw)?;
+        let split = raw
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .context("response has no header terminator")?;
+        let status = raw[..split].split(|&byte| byte == b'\r').next().unwrap_or(&[]);
+        ensure!(
+            status.starts_with(b"HTTP/1.0 200") || status.starts_with(b"HTTP/1.1 200"),
+            "server answered {}",
+            String::from_utf8_lossy(status)
+        );
+        let body = &raw[split + 4..];
+        ensure!(body.len() as u64 <= limit, "response too large");
+        Ok(body.to_vec())
+    }
 }
 
 fn download(root: &Path, ready: &mpsc::Sender<()>) -> Result<usize> {
-    let listing = get(&agent(), SOURCE, MAX_LISTING).context("could not read the sound index")?;
+    let listing = Downloader::new()
+        .get(SOURCE, MAX_LISTING)
+        .context("could not read the sound index")?;
     let entries = parse_listing(&String::from_utf8_lossy(&listing));
     ensure!(!entries.is_empty(), "the sound index lists no audio");
     println!("Downloading sounds and music from {SOURCE}");
@@ -159,12 +232,12 @@ fn fetch_all(
     std::thread::scope(|scope| {
         for _ in 0..workers {
             scope.spawn(|| {
-                let agent = agent();
+                let client = Downloader::new();
                 while !stop.load(Ordering::Relaxed) {
                     let Some(entry) = queue.lock().unwrap().pop_front() else {
                         break;
                     };
-                    match fetch(root, &agent, &entry) {
+                    match fetch(root, &client, &entry) {
                         // Nobody is listening once the game has closed.
                         Ok(true) if ready.is_some_and(|ready| ready.send(()).is_err()) => {
                             stop.store(true, Ordering::Relaxed);
@@ -187,13 +260,13 @@ fn fetch_all(
 }
 
 /// Fetch one file unless a complete copy is already there. True when it was downloaded.
-fn fetch(root: &Path, agent: &ureq::Agent, entry: &Entry) -> Result<bool> {
+fn fetch(root: &Path, client: &Downloader, entry: &Entry) -> Result<bool> {
     let path = root.join(&entry.key);
     if std::fs::metadata(&path).is_ok_and(|file| file.is_file() && file.len() == entry.size) {
         return Ok(false);
     }
     let url = url::Url::parse(SOURCE)?.join(&entry.key)?;
-    let data = get(agent, url.as_str(), entry.size)?;
+    let data = client.get(url.as_str(), entry.size)?;
     ensure!(
         data.len() as u64 == entry.size,
         "expected {} bytes, received {}",

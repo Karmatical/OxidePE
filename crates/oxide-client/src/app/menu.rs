@@ -402,17 +402,35 @@ impl App {
             }
             Action::TouchLayout => {
                 self.gui.layout_drag = None;
+                self.gui.layout_press = None;
+                self.gui.layout_selected = 0;
+                self.gui.layout_view = gui::LayoutView::Gameplay;
                 self.gui.screen = Screen::TouchLayout;
                 self.capture(false);
             }
+            Action::TouchLayoutView(view) => {
+                if self.gui.layout_view != view {
+                    self.gui.layout_view = view;
+                    self.gui.layout_drag = None;
+                    self.gui.layout_press = None;
+                    self.gui.layout_selected = 0;
+                }
+            }
             Action::TouchLayoutDone => {
                 self.gui.layout_drag = None;
+                self.gui.layout_press = None;
+                self.gui.layout_selected = 0;
                 self.gui.screen = Screen::Options;
                 self.gui.options_tab = gui::TOUCH_TAB;
             }
             Action::TouchLayoutReset => {
                 self.gui.layout_drag = None;
+                self.gui.layout_press = None;
                 self.gui.options.reset_touch_layout();
+            }
+            Action::TouchLayoutSnap => {
+                self.gui.options.touch_snap = self.gui.options.touch_snap.next();
+                self.persist_options();
             }
             Action::VideoSettings => self.gui.screen = Screen::VideoSettings,
             Action::MultiplayerSettings => self.gui.screen = Screen::MultiplayerSettings,
@@ -452,6 +470,15 @@ impl App {
                 self.persist_options();
             }
             Action::CancelPetName => self.gui.finish_pet_name(false),
+            Action::EditUsername => self.gui.edit_username(),
+            Action::SaveUsername => {
+                self.gui.finish_username(true);
+                if self.gui.screen != Screen::Username {
+                    self.options.username = self.gui.options.username.clone();
+                    self.persist_options();
+                }
+            }
+            Action::CancelUsername => self.gui.finish_username(false),
             Action::ClearAppearanceCache => {
                 self.gui.appearance_cache_notice.clear();
                 let wake = self.wake.clone();
@@ -1152,6 +1179,7 @@ impl App {
                 Screen::AddWaypoint => self.menu_action(Action::CancelWaypoint, event_loop),
                 Screen::LogoText => self.menu_action(Action::CancelLogoText, event_loop),
                 Screen::PetName => self.menu_action(Action::CancelPetName, event_loop),
+                Screen::Username => self.menu_action(Action::CancelUsername, event_loop),
                 Screen::LoginSettings => self.menu_action(Action::LoginBack, event_loop),
                 Screen::SaveLogin => self.menu_action(Action::LoginDecline, event_loop),
                 // GuiScreen.keyTyped: Escape closes the options to the game, or to the title.
@@ -1208,6 +1236,8 @@ impl App {
                     self.menu_action(Action::SaveLogoText, event_loop);
                 } else if self.gui.screen == Screen::PetName {
                     self.menu_action(Action::SavePetName, event_loop);
+                } else if self.gui.screen == Screen::Username {
+                    self.menu_action(Action::SaveUsername, event_loop);
                 } else if self.gui.screen == Screen::LoginSettings {
                     self.menu_action(Action::LoginSave, event_loop);
                 } else if self.gui.screen == Screen::CreateWorld {

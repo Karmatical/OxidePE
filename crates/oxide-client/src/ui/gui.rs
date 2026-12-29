@@ -54,6 +54,7 @@ pub enum Screen {
     AddWaypoint,
     LogoText,
     PetName,
+    Username,
     LoginSettings,
     SaveLogin,
     Performance,
@@ -109,6 +110,7 @@ impl Screen {
                 | Self::LoginSettings
                 | Self::LogoText
                 | Self::PetName
+                | Self::Username
                 | Self::AddWaypoint
         )
     }
@@ -168,6 +170,8 @@ pub enum Action {
     TouchLayout,
     TouchLayoutDone,
     TouchLayoutReset,
+    TouchLayoutSnap,
+    TouchLayoutView(LayoutView),
     VideoSettings,
     MultiplayerSettings,
     OxideSettings,
@@ -188,6 +192,9 @@ pub enum Action {
     EditPetName,
     SavePetName,
     CancelPetName,
+    EditUsername,
+    SaveUsername,
+    CancelUsername,
     SettingsDone,
     ClearAppearanceCache,
     LoginSettings(usize),
@@ -245,6 +252,24 @@ pub struct SignEdit {
     pub pos: glam::IVec3,
     pub lines: [String; 4],
     pub line: usize,
+}
+/// Which touch-control page the layout editor is showing. Gameplay has the
+/// in-world controls, Inventory has the container-only Close and Shift buttons.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LayoutView {
+    #[default]
+    Gameplay,
+    Inventory,
+}
+/// A layout-editor press held until it either taps (selects) or moves (drags).
+#[derive(Clone, Copy)]
+pub struct LayoutPress {
+    pub index: usize,
+    /// Pointer position in GUI pixels when pressed.
+    pub start: [f32; 2],
+    pub moved: bool,
+    /// Offsets when the press began, so groups move without jumps.
+    pub offsets: [[f32; 2]; crate::settings::TOUCH_CONTROLS],
 }
 pub struct Gui {
     #[cfg(debug_assertions)]
@@ -305,6 +330,14 @@ pub struct Gui {
     pub options_nav_scroll: usize,
     /// The touch control being dragged in the layout editor, and where it was grabbed.
     pub layout_drag: Option<(usize, [f32; 2])>,
+    /// A press that has not yet moved past the editor's dead zone.
+    pub layout_press: Option<LayoutPress>,
+    /// Bitmask of controls selected for a group move in the layout editor.
+    pub layout_selected: u16,
+    /// The layout editor page currently shown.
+    pub layout_view: LayoutView,
+    /// Screen the username editor returns to (Options' Multiplayer tab or the server list).
+    pub username_return: Screen,
     pub minimap_parent: Screen,
     pub minimap_access: Option<crate::minimap::Access>,
     pub waypoint_parent: Screen,
@@ -345,6 +378,7 @@ pub struct Gui {
     pub login_saved: bool,
     pub login_enabled: bool,
     pub login_notice: String,
+    pub username_notice: String,
     pub login_return: Screen,
     pub appearance_cache_busy: bool,
     pub appearance_cache_notice: String,
@@ -397,6 +431,7 @@ impl Gui {
             | Screen::Credits
             | Screen::LogoText
             | Screen::PetName
+            | Screen::Username
             | Screen::Performance
             | Screen::Controls => self.options_parent != Screen::Main,
             _ => false,
@@ -407,6 +442,8 @@ impl Gui {
         self.screen = Screen::Options;
         self.options_page = 0;
         self.layout_drag = None;
+        self.layout_press = None;
+        self.layout_selected = 0;
     }
     /// Opens one of Options' left-hand categories.
     pub fn options_category(&mut self, tab: usize) {
@@ -441,6 +478,8 @@ impl Gui {
         };
         self.options_page = 0;
         self.layout_drag = None;
+        self.layout_press = None;
+        self.layout_selected = 0;
     }
     pub fn edit_logo_text(&mut self) {
         self.screen = Screen::LogoText;
@@ -451,6 +490,36 @@ impl Gui {
     pub fn edit_pet_name(&mut self) {
         self.screen = Screen::PetName;
         self.input = self.options.pet_name.clone();
+        self.focus(false);
+    }
+    /// Opens the player name for typing; it is the name multiplayer joins with.
+    pub fn edit_username(&mut self) {
+        self.username_return = self.screen;
+        self.screen = Screen::Username;
+        self.input = self.options.username.clone();
+        self.username_notice.clear();
+        self.focus(false);
+    }
+    /// Saves a valid Beta name and returns to the Multiplayer options tab;
+    /// invalid input keeps the screen open with a hint.
+    pub fn finish_username(&mut self, save: bool) {
+        if save {
+            let name = self.input.trim().to_owned();
+            if !crate::settings::valid_username(&name) {
+                self.username_notice = "Use 1-16 letters, numbers or _".into();
+                return;
+            }
+            self.options.username = name;
+        }
+        self.input.clear();
+        self.username_notice.clear();
+        if self.username_return == Screen::Multiplayer {
+            self.screen = Screen::Multiplayer;
+        } else {
+            self.screen = Screen::Options;
+            self.options_tab = MULTIPLAYER_TAB;
+            self.options_page = 0;
+        }
         self.focus(false);
     }
     pub fn finish_pet_name(&mut self, save: bool) {
@@ -512,6 +581,10 @@ impl Gui {
             options_page: 0,
             options_nav_scroll: 0,
             layout_drag: None,
+            layout_press: None,
+            layout_selected: 0,
+            layout_view: LayoutView::Gameplay,
+            username_return: Screen::Options,
             minimap_parent: Screen::Main,
             minimap_access: None,
             waypoint_parent: Screen::Game,
@@ -546,6 +619,7 @@ impl Gui {
             login_saved: false,
             login_enabled: false,
             login_notice: String::new(),
+            username_notice: String::new(),
             login_return: Screen::Game,
             appearance_cache_busy: false,
             appearance_cache_notice: String::new(),
@@ -581,6 +655,36 @@ fn draw_minimap_button(b: &mut Builder<'_>, button: &Button, mouse: [f32; 2]) {
     }
 }
 
+/// The 200x20 button sprite has 3-pixel bevels on its left and right and a
+/// flat middle. Stretch the flat middle to any row width and keep the bevels
+/// at their native size. The previous two-half mapping assumed `bw <= 200`;
+/// wider rows (Options' phone-width rows) sampled past x=200 and clamped at
+/// the middle, leaving a dark vertical gap through every wide button/slider.
+fn draw_button_body(b: &mut Builder<'_>, [x, y, bw, bh]: [f32; 4], sy: f32) {
+    let cap = 3f32.min(bw / 2.);
+    let middle = (bw - 2. * cap).max(0.);
+    // The top and bottom bevels keep their size; only the interior stretches.
+    for (dy, dh, v, vh) in [
+        (0., 3., 0., 3.),
+        (3., (bh - 6.).max(0.), 3., 14.),
+        (bh - 3., 3., 17., 3.),
+    ] {
+        b.sprite([x, y + dy, cap, dh], [0., sy + v, cap, vh], 4.);
+        if middle > 0. {
+            b.sprite(
+                [x + cap, y + dy, middle, dh],
+                [cap, sy + v, 200. - 2. * cap, vh],
+                4.,
+            );
+        }
+        b.sprite(
+            [x + bw - cap, y + dy, cap, dh],
+            [200. - cap, sy + v, cap, vh],
+            4.,
+        );
+    }
+}
+
 fn draw_button(
     b: &mut Builder<'_>,
     button: &Button,
@@ -597,19 +701,7 @@ fn draw_button(
     } else {
         66.
     };
-    // The top and bottom bevels keep their size; only the interior stretches.
-    for (dy, dh, v, vh) in [
-        (0., 3., 0., 3.),
-        (3., (bh - 6.).max(0.), 3., 14.),
-        (bh - 3., 3., 17., 3.),
-    ] {
-        b.sprite([x, y + dy, bw / 2., dh], [0., sy + v, bw / 2., vh], 4.);
-        b.sprite(
-            [x + bw / 2., y + dy, bw / 2., dh],
-            [200. - bw / 2., sy + v, bw / 2., vh],
-            4.,
-        );
-    }
+    draw_button_body(b, [x, y, bw, bh], sy);
     if let Some(value) = slider {
         // A wide thumb, easy meat for a thumb on small screens: 16px of the
         // button sprite, centred on the value (so at the ends it overhangs
@@ -708,18 +800,7 @@ fn draw_two_line_button(b: &mut Builder<'_>, button: &Button, mouse: [f32; 2]) {
     } else {
         66.
     };
-    for (dy, dh, v, vh) in [
-        (0., 3., 0., 3.),
-        (3., bh - 6., 3., 14.),
-        (bh - 3., 3., 17., 3.),
-    ] {
-        b.sprite([x, y + dy, bw / 2., dh], [0., sy + v, bw / 2., vh], 4.);
-        b.sprite(
-            [x + bw / 2., y + dy, bw / 2., dh],
-            [200. - bw / 2., sy + v, bw / 2., vh],
-            4.,
-        );
-    }
+    draw_button_body(b, [x, y, bw, bh], sy);
     // Gold and aqua, as formatting codes §6 and §b; yellow and white under the mouse.
     let colors = if !button.enabled {
         [[160. / 255.; 3]; 2]

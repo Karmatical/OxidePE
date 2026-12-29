@@ -24,6 +24,14 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32") {
         println!("cargo:rustc-link-arg-bins=-zstack-size=8388608");
     }
+    // Android 15+ devices can use 16 KiB memory pages; arm64 shared libraries
+    // need at least 16 KiB segment alignment to load on those kernels.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android")
+        && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64")
+    {
+        println!("cargo:rustc-link-arg-cdylib=-Wl,-z,max-page-size=16384");
+        println!("cargo:rustc-link-arg-cdylib=-Wl,-z,common-page-size=16384");
+    }
 }
 
 /// Records the build for benchmark reports: the git revision and whether tracked files

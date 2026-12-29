@@ -7,7 +7,7 @@ use item_browser::Effect;
 pub(super) fn context<'a>(
     session: Option<&'a network::Session>,
     username: &'a str,
-    keys: &HashSet<KeyCode>,
+    shift: bool,
     cursor: [f32; 2],
     size: (u32, u32),
 ) -> Option<item_browser::Context<'a>> {
@@ -23,7 +23,7 @@ pub(super) fn context<'a>(
     Some(item_browser::Context {
         size: [w as i32, h as i32],
         mouse: [(cursor[0] / scale) as i32, (cursor[1] / scale) as i32],
-        shift: keys.contains(&KeyCode::ShiftLeft) || keys.contains(&KeyCode::ShiftRight),
+        shift,
         multiplayer: !session.is_local(),
         raining: session.raining,
         username,
@@ -84,7 +84,7 @@ impl App {
         let Some(ctx) = context(
             self.remote.as_ref(),
             &self.options.username,
-            &self.keys,
+            self.inventory_shift(),
             self.cursor,
             size,
         ) else {
@@ -99,7 +99,7 @@ impl App {
         if let Some(ctx) = context(
             self.remote.as_ref(),
             &self.options.username,
-            &self.keys,
+            self.inventory_shift(),
             self.cursor,
             size,
         ) {
@@ -113,7 +113,7 @@ impl App {
         if let Some(ctx) = context(
             self.remote.as_ref(),
             &self.options.username,
-            &self.keys,
+            self.inventory_shift(),
             self.cursor,
             size,
         ) {
@@ -136,7 +136,7 @@ impl App {
         if let Some(ctx) = context(
             self.remote.as_ref(),
             &self.options.username,
-            &self.keys,
+            self.inventory_shift(),
             self.cursor,
             size,
         ) {
@@ -158,7 +158,7 @@ impl App {
         let Some(ctx) = context(
             self.remote.as_ref(),
             &self.options.username,
-            &self.keys,
+            self.inventory_shift(),
             self.cursor,
             size,
         ) else {
@@ -181,7 +181,7 @@ impl App {
         let Some(ctx) = context(
             self.remote.as_ref(),
             &self.options.username,
-            &self.keys,
+            self.inventory_shift(),
             self.cursor,
             size,
         ) else {

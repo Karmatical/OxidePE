@@ -16,23 +16,19 @@ mod visuals;
 mod web;
 #[cfg(target_os = "android")]
 use winit::platform::android::activity::AndroidApp;
-// Weak symbols for Android < 5.0 (API < 21), where bionic lacks dl_iterate_phdr.
-// Rust's std backtrace references it; providing a weak no-op keeps the library
-// linkable and loadable on those older releases (backtraces simply won't resolve).
-// Use #[no_mangle] + extern "C" + linker weak reference approach.
-#[cfg(all(target_os = "android", target_arch = "aarch64"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn dl_iterate_phdr() {}
+// Android 4.4/4.4W (API 19-20) has no dl_iterate_phdr; Rust's std backtrace
+// imports it. Provide a no-op for the 32-bit ARM build only, the only Android
+// target that goes below API 21; arm64 always links bionic's real function.
 #[cfg(all(target_os = "android", target_arch = "arm"))]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn dl_iterate_phdr() {}
-// Provide a weak signal symbol for Android < 5.0
-#[cfg(all(target_os = "android", target_arch = "aarch64"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn signal(_: i32) -> i32 { 0 }
-#[cfg(all(target_os = "android", target_arch = "arm"))]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn signal(_: i32) -> i32 { 0 }
+pub unsafe extern "C" fn dl_iterate_phdr(
+    _callback: Option<
+        unsafe extern "C" fn(*mut core::ffi::c_void, usize, *mut core::ffi::c_void) -> i32,
+    >,
+    _data: *mut core::ffi::c_void,
+) -> i32 {
+    0
+}
 
 #[cfg(target_os = "android")]
 use winit::platform::android::EventLoopBuilderExtAndroid;
@@ -116,8 +112,8 @@ struct Options {
     /// Join a local/offline-mode Beta 1.7.3 server, e.g. 127.0.0.1:25565.
     #[arg(long, value_name = "HOST:PORT")]
     server: Option<String>,
-    /// Player name, supplied at launch; menus never edit it.
-    #[arg(long, default_value = "Karmatical0", value_parser = parse_username)]
+    /// Player name supplied at launch; the Multiplayer tab can also set it.
+    #[arg(long, default_value = "Player", value_parser = parse_username)]
     username: String,
     /// Override the default textures with a Beta directory, JAR, ZIP, or terrain.png.
     #[arg(long)]
@@ -232,6 +228,18 @@ fn run(
     };
     if let Some(smooth) = options.smooth_lighting {
         saved.smooth_lighting = smooth;
+    }
+    if options.fps {
+        saved.f3_overlay = settings::F3Mode::Full;
+    }
+    // The username chosen in Multiplayer Settings is the saved one; an explicit
+    // desktop launch flag still wins, while the browser supplies its own name.
+    #[cfg(not(target_arch = "wasm32"))]
+    if benchmark.is_none()
+        && (cfg!(target_os = "android")
+            || !std::env::args().any(|arg| arg == "--username" || arg.starts_with("--username=")))
+    {
+        options.username = saved.username.clone();
     }
     let smooth = saved.smooth_lighting;
     // Before the first mesh: signs bake display light.
@@ -500,7 +508,13 @@ fn run(
     };
     statistics.add(1000, 1);
     let flight = flight::Flight::lookup(&options.username);
-    let mut auto_login = auto_login::AutoLogin::new(settings::root().join("login-passwords.json"));
+    #[cfg(target_os = "android")]
+    let login_store = crate::fs::android::internal_data_path()
+        .unwrap_or_else(settings::root)
+        .join("login-passwords.json");
+    #[cfg(not(target_os = "android"))]
+    let login_store = settings::root().join("login-passwords.json");
+    let mut auto_login = auto_login::AutoLogin::new(login_store);
     if remote.as_ref().is_some_and(|s| !s.is_local())
         && let Some(address) = &options.server
     {
@@ -536,7 +550,6 @@ fn run(
         statistics,
         last_stat_save: Instant::now(),
         last_entity_attack: None,
-        show_performance: options.fps,
         frame_meter: frame_metrics::FrameMeter::default(),
         frame_log,
         update_cpu_ms: 0.,
@@ -621,6 +634,10 @@ fn run(
         benchmark_root: benchmark.as_ref().map(|b| b.root().to_owned()),
         benchmark,
         benchmark_valid: None,
+        #[cfg(target_os = "android")]
+        background_at: None,
+        #[cfg(target_os = "android")]
+        background_exit: false,
     };
     event_loop.set_control_flow(ControlFlow::Wait);
     // The browser's own event loop drives the page; this returns at once.
@@ -694,7 +711,6 @@ struct App {
     statistics: statistics::Statistics,
     last_stat_save: Instant,
     last_entity_attack: Option<(i32, Instant)>,
-    show_performance: bool,
     frame_meter: frame_metrics::FrameMeter,
     frame_log: Option<frame_metrics::FrameLog>,
     update_cpu_ms: f64,
@@ -773,6 +789,12 @@ struct App {
     benchmark: Option<benchmark::Benchmark>,
     benchmark_root: Option<PathBuf>,
     benchmark_valid: Option<bool>,
+    /// Android: when the app went to the background (surface destroyed).
+    #[cfg(target_os = "android")]
+    background_at: Option<std::time::Instant>,
+    /// Android: the background grace period expired; exit once saving finishes.
+    #[cfg(target_os = "android")]
+    background_exit: bool,
 }
 
 /// Runs a one-off job in the background: on its own thread natively. The browser build has no
