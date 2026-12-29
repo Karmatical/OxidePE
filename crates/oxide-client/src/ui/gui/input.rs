@@ -150,6 +150,8 @@ impl Gui {
         let naming = matches!(self.screen, Screen::CreateWorld | Screen::RenameWorld);
         let limit = if self.screen == Screen::AddWaypoint {
             24
+        } else if self.screen == Screen::Username {
+            16
         } else if self.screen == Screen::LogoText {
             20
         } else if self.screen == Screen::PetName {
@@ -180,6 +182,11 @@ impl Gui {
             }
             if self.screen == Screen::LogoText
                 && !(c.is_ascii_alphanumeric() || " -.!?".contains(c))
+            {
+                continue;
+            }
+            if self.screen == Screen::Username
+                && !(c.is_ascii_alphanumeric() || c == '_')
             {
                 continue;
             }
@@ -249,6 +256,7 @@ impl Gui {
                 | Screen::LoginSettings
                 | Screen::LogoText
                 | Screen::PetName
+                | Screen::Username
                 | Screen::AddWaypoint
         ) {
             &mut self.input
@@ -412,14 +420,40 @@ impl Gui {
             self.focus(false);
         }
         // The layout editor grabs a control before any button under the pointer does.
+        // The press only becomes a drag after the dead zone so a tap can toggle
+        // the control's membership in a multi-selection without nudging it.
         if self.screen == Screen::TouchLayout {
-            let base = layout::editor_rects((w, h), &[[0.; 2]; 8]);
-            let rects = layout::editor_rects((w, h), &self.options.touch_offsets());
-            if let Some(index) = rects.iter().position(|rect| inside(p, *rect)) {
-                self.layout_drag = Some((index, [p[0] - base[index][0], p[1] - base[index][1]]));
-                return None;
-            }
+            self.layout_press = None;
             self.layout_drag = None;
+            if self.layout_view == LayoutView::Zone {
+                self.layout_zone_drag = None;
+                if let Some(edge) = layout::zone_handle_at((w, h), &self.options, p) {
+                    self.layout_zone_drag = Some(edge);
+                    return None;
+                }
+            } else {
+                let offsets = self.options.touch_offsets();
+                let rects = layout::editor_rects((w, h), &offsets);
+                if let Some(index) = rects
+                    .iter()
+                    .enumerate()
+                    .position(|(index, rect)| {
+                        layout::editor_visible(
+                            self.options.touch_mode,
+                            self.layout_view,
+                            index,
+                        ) && inside(p, *rect)
+                    })
+                {
+                    self.layout_press = Some(crate::ui::gui::LayoutPress {
+                        index,
+                        start: p,
+                        moved: false,
+                        offsets,
+                    });
+                    return None;
+                }
+            }
         }
         let found = buttons(self, w, h).into_iter().find_map(|button| {
             let mouse = if matches!(
@@ -468,16 +502,89 @@ impl Gui {
     pub fn drag(&mut self, cursor: [f32; 2], size: (u32, u32)) {
         let (scale, (w, h)) = gui_size(size);
         let p = cursor.map(|v| v / scale);
-        if self.screen == Screen::TouchLayout
-            && let Some((index, grab)) = self.layout_drag
-        {
-            let base = layout::editor_rects((w, h), &[[0.; 2]; 8]);
-            let [_, _, width, height] = base[index];
-            let x = (p[0] - grab[0]).clamp(0., (w - width).max(0.));
-            let y = (p[1] - grab[1]).clamp(18., (h - height).max(18.));
+        if self.screen == Screen::TouchLayout {
+            if self.layout_view == LayoutView::Zone {
+                let Some(edge) = self.layout_zone_drag else {
+                    return;
+                };
+                if w <= 0. || h <= 0. {
+                    return;
+                }
+                match edge {
+                    crate::ui::gui::ZoneEdge::Width => {
+                        let pct = ((p[0] / w) * 100.).round() as i32;
+                        self.options.touch_walk_width = pct.clamp(
+                            i32::from(crate::settings::TOUCH_WALK_WIDTH_MIN),
+                            i32::from(crate::settings::TOUCH_WALK_WIDTH_MAX),
+                        ) as u8;
+                    }
+                    crate::ui::gui::ZoneEdge::Height => {
+                        let pct = ((1. - p[1] / h) * 100.).round() as i32;
+                        self.options.touch_walk_height = pct.clamp(
+                            i32::from(crate::settings::TOUCH_WALK_HEIGHT_MIN),
+                            i32::from(crate::settings::TOUCH_WALK_HEIGHT_MAX),
+                        ) as u8;
+                    }
+                }
+                return;
+            }
+            let Some(mut press) = self.layout_press else {
+                return;
+            };
+            const DEAD_ZONE: f32 = 12.;
+            if !press.moved {
+                let distance = (p[0] - press.start[0]).hypot(p[1] - press.start[1]);
+                if distance < DEAD_ZONE {
+                    return;
+                }
+                press.moved = true;
+                if self.layout_selected & (1 << press.index) == 0 {
+                    self.layout_selected = 1 << press.index;
+                }
+                self.layout_drag = Some((press.index, press.start));
+                self.layout_press = Some(press);
+            }
+            let base = layout::editor_rects((w, h), &[[0.; 2]; crate::settings::TOUCH_CONTROLS]);
+            let selected = self.layout_selected | (1 << press.index);
+            let mut dx = p[0] - press.start[0];
+            let mut dy = p[1] - press.start[1];
+            // Snap the dragged control's resulting top-left corner to the grid,
+            // then move the whole selection by the same snapped delta.
+            if let Some(grid) = self.options.touch_snap.pixels() {
+                let [bx, by, ..] = base[press.index];
+                let ox = bx + press.offsets[press.index][0];
+                let oy = by + press.offsets[press.index][1];
+                dx = ((ox + dx) / grid).round() * grid - ox;
+                dy = ((oy + dy) / grid).round() * grid - oy;
+            }
+            // Keep every selected control on screen. 18 is the editor's top
+            // limit (the title/instruction lines sit above it).
+            let (mut min_x, mut max_x) = (f32::MIN, f32::MAX);
+            let (mut min_y, mut max_y) = (f32::MIN, f32::MAX);
+            for index in 0..crate::settings::TOUCH_CONTROLS {
+                if selected & (1 << index) == 0 {
+                    continue;
+                }
+                let [bx, by, bw, bh] = base[index];
+                let ox = bx + press.offsets[index][0];
+                let oy = by + press.offsets[index][1];
+                min_x = min_x.max(-ox);
+                max_x = max_x.min((w - bw - ox).max(-ox));
+                min_y = min_y.max(18. - oy);
+                max_y = max_y.min((h - bh - oy).max(18. - oy));
+            }
+            dx = dx.clamp(min_x, max_x.max(min_x));
+            dy = dy.clamp(min_y, max_y.max(min_y));
             let offsets = &mut self.options.touch_layout;
-            offsets.resize(7, [0.; 2]);
-            offsets[index] = [x - base[index][0], y - base[index][1]];
+            offsets.resize(crate::settings::TOUCH_CONTROLS, [0.; 2]);
+            for index in 0..crate::settings::TOUCH_CONTROLS {
+                if selected & (1 << index) != 0 {
+                    offsets[index] = [
+                        press.offsets[index][0] + dx,
+                        press.offsets[index][1] + dy,
+                    ];
+                }
+            }
             return;
         }
         match self.screen {
@@ -504,7 +611,18 @@ impl Gui {
             list.release();
         }
         self.map.release();
+        if self.screen == Screen::TouchLayout {
+            if let Some(press) = self.layout_press.take()
+                && !press.moved
+            {
+                // A tap toggles selection; shift-click-like multi-select keeps
+                // earlier picks so several controls can be moved together.
+                self.layout_selected ^= 1 << press.index;
+            }
+        }
+        self.layout_press = None;
         self.layout_drag = None;
+        self.layout_zone_drag = None;
     }
     /// The pack list's shape inside Options' panel (see `draw_pack_list_in_panel`).
     pub(crate) fn pack_layout(&self, w: f32, h: f32) -> crate::menus::Layout {

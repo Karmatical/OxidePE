@@ -588,3 +588,89 @@ fn options_round_trip_and_invalid_values() -> Result<()> {
     std::fs::remove_file(p)?;
     Ok(())
 }
+
+
+#[test]
+fn touch_interaction_settings_round_trip() -> Result<()> {
+    let path = std::env::temp_dir().join(format!(
+        "oxide-touch-mode-{}.txt",
+        std::process::id()
+    ));
+    let mut options = Settings::default();
+    assert_eq!(options.touch_mode, TouchMode::Crosshair);
+    assert_eq!(options.label(Setting::TouchMode), "Touch Mode: Crosshair");
+    assert!(options.auto_jump);
+    assert_eq!(options.touch_hotbar_lift, 24);
+    assert_eq!(options.touch_hotbar_size, 100);
+    options.change(Setting::TouchMode);
+    assert_eq!(options.touch_mode, TouchMode::Tap);
+    assert_eq!(
+        options.label(Setting::TouchMode),
+        "Touch Mode: Tap to Interact"
+    );
+    options.change(Setting::AutoJump);
+    options.change(Setting::TouchHotbarLift);
+    options.change(Setting::TouchHotbarSize);
+    options.save(&path)?;
+    let loaded = Settings::load(&path);
+    assert_eq!(loaded, options);
+    assert_eq!(loaded.touch_mode, TouchMode::Tap);
+    assert!(!loaded.auto_jump);
+    assert_eq!(loaded.touch_hotbar_lift, 48);
+    assert_eq!(loaded.touch_hotbar_size, 125);
+    // Unknown values fall back to the safe classic crosshair controls.
+    std::fs::write(&path, "touch_mode:garbage\ntouch_hotbar_lift:7\n")?;
+    let fallback = Settings::load(&path);
+    assert_eq!(fallback.touch_mode, TouchMode::Crosshair);
+    assert_eq!(fallback.touch_hotbar_lift, 24);
+    Ok(())
+}
+
+#[test]
+fn touch_walk_zone_settings_are_compact_and_bounded() -> Result<()> {
+    let path = std::env::temp_dir().join(format!(
+        "oxide-touch-zone-{}.txt",
+        std::process::id()
+    ));
+    let mut options = Settings::default();
+    assert_eq!(options.touch_walk_width, TOUCH_WALK_WIDTH_DEFAULT);
+    assert_eq!(options.touch_walk_height, TOUCH_WALK_HEIGHT_DEFAULT);
+    assert_eq!(options.touch_walk_width, 40);
+    assert_eq!(options.touch_walk_height, 50);
+    assert_eq!(
+        options.label(Setting::TouchWalkWidth),
+        "Walk Zone Width: 40%"
+    );
+    assert_eq!(
+        options.label(Setting::TouchWalkHeight),
+        "Walk Zone Height: 50%"
+    );
+    // The zone is the bottom-left fraction of the window, not a left half.
+    let zone = options.walk_zone(1000., 400.);
+    assert_eq!(zone, [0., 200., 400., 200.]);
+    // Sliders map the bounded range 20..50% wide and 35..100% high.
+    assert_eq!(options.slider(Setting::TouchWalkWidth), Some(20. / 30.));
+    assert_eq!(options.slider(Setting::TouchWalkHeight), Some(15. / 65.));
+    options.set_slider(Setting::TouchWalkWidth, 0.);
+    options.set_slider(Setting::TouchWalkHeight, 1.);
+    assert_eq!(options.touch_walk_width, TOUCH_WALK_WIDTH_MIN);
+    assert_eq!(options.touch_walk_height, TOUCH_WALK_HEIGHT_MAX);
+    options.set_slider(Setting::TouchWalkWidth, 1. / 3.);
+    options.set_slider(Setting::TouchWalkHeight, 0.5);
+    assert_eq!(options.touch_walk_width, 30);
+    assert_eq!(options.touch_walk_height, 68); // 35 + round(32.5) = 68
+    options.save(&path)?;
+    let loaded = Settings::load(&path);
+    assert_eq!(loaded.touch_walk_width, 30);
+    assert_eq!(loaded.touch_walk_height, 68);
+    // Out-of-range files are clamped; missing keys keep the conservative default.
+    std::fs::write(&path, "touch_walk_width:99\ntouch_walk_height:1\n")?;
+    let clamped = Settings::load(&path);
+    assert_eq!(clamped.touch_walk_width, TOUCH_WALK_WIDTH_MAX);
+    assert_eq!(clamped.touch_walk_height, TOUCH_WALK_HEIGHT_MIN);
+    // Reset restores both controls and the zone.
+    options.reset_touch_layout();
+    assert_eq!(options.touch_walk_width, 40);
+    assert_eq!(options.touch_walk_height, 50);
+    Ok(())
+}

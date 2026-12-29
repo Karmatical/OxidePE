@@ -171,11 +171,35 @@ impl App {
         }
         self.hud.advance(dt.min(0.1), health);
         self.hud.cursor = self.cursor;
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        let portrait_cursor = self.touch_portrait_uses_cursor().then_some(self.cursor);
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        let portrait_cursor = Some(self.cursor);
+        self.hud.portrait_cursor = portrait_cursor;
+        let touch_playing = self.touch_active();
+        self.hud.hotbar_lift = if touch_playing {
+            f32::from(self.gui.options.touch_hotbar_lift) * self.canvas_pixels_per_css()
+        } else {
+            0.
+        };
+        let aim_with_centre = self
+            .remote
+            .as_ref()
+            .map_or(&self.offline_inventory, |session| &session.inventory)
+            .held()
+            .filter(|stack| stack.count > 0)
+            .is_some_and(|stack| crate::placement::uses_camera_ray(stack.id));
+        self.hud.hide_crosshair = touch_playing
+            && self.gui.options.touch_mode == settings::TouchMode::Tap
+            && !aim_with_centre;
         self.hud.third_person = self.perspective != camera::Perspective::FirstPerson;
         self.hud.fancy = self.gui.options.fancy;
         self.hud.flight_speed = (self.flight.active && self.gui.screen == gui::Screen::Game)
             .then_some(self.gui.options.flight_speed);
-        self.hud.show_debug = self.show_performance;
+        let f3_mode = self.gui.options.f3_overlay;
+        self.hud.show_debug = f3_mode == settings::F3Mode::Full;
+        self.hud.fps_only = f3_mode == settings::F3Mode::FpsOnly;
+        self.hud.fps = self.frame_meter.fps as f32;
         self.hud.debug.hide_watermark = !self.gui.options.debug_watermark;
         self.hud.debug.performance = self.gui.options.debug_performance;
         self.hud.debug.version = self
@@ -183,7 +207,7 @@ impl App {
             .as_ref()
             .map(|s| s.version())
             .unwrap_or_default();
-        if self.show_performance {
+        if self.hud.show_debug {
             let stats = self
                 .renderer
                 .as_ref()
@@ -610,6 +634,7 @@ impl App {
 
     /// The menu or HUD, the minimap, chat and the container cursor.
     fn build_ui(&mut self, view: &Camera, now: Instant, size: (u32, u32)) {
+        let inventory_shift = self.inventory_shift();
         #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         let touch_ui = self.window.is_some().then(|| self.touch_mesh(size));
         let wheel_ui = self
@@ -693,7 +718,7 @@ impl App {
             let minimap_started = Instant::now();
             if self.gui.options.minimap
                 && self.hud_visible
-                && !self.show_performance
+                && self.gui.options.f3_overlay == settings::F3Mode::Off
                 && self.gui.screen == gui::Screen::Game
                 && inventory.window.is_none()
                 && self.items.viewer.is_none()
@@ -770,7 +795,7 @@ impl App {
                 && let Some(ctx) = super::items::context(
                     self.remote.as_ref(),
                     &self.options.username,
-                    &self.keys,
+                    inventory_shift,
                     self.cursor,
                     size,
                 )

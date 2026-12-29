@@ -12,6 +12,29 @@ impl ApplicationHandler for App {
         }
     }
 
+    /// Android destroyed the native window. Drop the renderer so its wgpu
+    /// surface does not outlive the window; the next `resumed` builds a fresh
+    /// one while the world, network session, audio and menu state keep going.
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        #[cfg(target_os = "android")]
+        {
+            self.background_at = Some(Instant::now());
+            self.background_exit = false;
+            self.effects.set_suspended(true);
+            self.renderer = None;
+            self.surface_sized = false;
+            self.touch_reset();
+            self.gui.release_server_scroll();
+            self.gui.release();
+            if self.gui.release_slider() {
+                self.persist_options();
+            }
+            if let Some(session) = &mut self.remote {
+                session.inventory.cancel_pointer();
+            }
+        }
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         // A failed startup drops the window, but X11 can still deliver its
         // queued events before the loop exits and reports the stored error.
@@ -55,16 +78,25 @@ impl ApplicationHandler for App {
                 crate::fs::android::hide_system_ui();
             }
             WindowEvent::Focused(false) => {
-                #[cfg(target_os = "android")]
-                crate::fs::android::system_ui_may_show();
                 self.gui.release_server_scroll();
                 self.gui.release();
-                if self.gui.screen == gui::Screen::Game && self.captured {
-                    self.gui
-                        .pause(self.remote.as_ref().is_some_and(|s| s.is_local()));
+                // Desktop focus changes pause the game. On Android a system
+                // screenshot or notification briefly takes focus; pausing there
+                // left a menu open after every screenshot, so only clear input.
+                #[cfg(not(target_os = "android"))]
+                {
+                    if self.gui.screen == gui::Screen::Game && self.captured {
+                        self.gui
+                            .pause(self.remote.as_ref().is_some_and(|s| s.is_local()));
+                    }
+                    self.capture(false);
+                    self.keys.clear();
                 }
-                self.capture(false);
-                self.keys.clear();
+                #[cfg(target_os = "android")]
+                {
+                    crate::fs::android::system_ui_may_show();
+                    self.touch_reset();
+                }
                 if self.gui.release_slider() {
                     self.persist_options();
                 }
@@ -138,6 +170,8 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        self.touch_hold_tick();
         // The soft keyboard resets the decor's system-ui visibility with no
         // focus change; re-hide at most once a second (see android.rs).
         #[cfg(target_os = "android")]
@@ -220,6 +254,33 @@ impl ApplicationHandler for App {
         }
         self.gui.servers.poll();
         let update_started = Instant::now();
+        // Android background grace: after 15 seconds, save any local world and
+        // leave the Activity so the OS can reclaim the process. Returning
+        // before then cancels this in `start()` and rebuilds the renderer.
+        #[cfg(target_os = "android")]
+        if let Some(since) = self.background_at {
+            if self.background_exit {
+                if self.saving.is_none() {
+                    event_loop.exit();
+                    return;
+                }
+            } else if since.elapsed() >= Duration::from_secs(15) {
+                self.background_exit = true;
+                self.persist_options();
+                if let Err(e) = self.statistics.save() {
+                    eprintln!("Saving statistics: {e}");
+                }
+                if self.saving.is_none()
+                    && (self.remote.is_some() || self.local_server.is_some())
+                {
+                    self.leave_game(gui::Screen::Main);
+                }
+                if self.saving.is_none() {
+                    event_loop.exit();
+                    return;
+                }
+            }
+        }
         if let Some(result) = self.saving.as_ref().and_then(|r| r.try_recv().ok()) {
             self.saving = None;
             match result {
@@ -237,18 +298,24 @@ impl ApplicationHandler for App {
                     self.gui.screen = gui::Screen::Error;
                 }
             }
+            #[cfg(target_os = "android")]
+            if self.background_exit {
+                event_loop.exit();
+                return;
+            }
         }
         // Minecraft.isGamePaused: every screen pauses singleplayer but containers (shown over
-        // Game) and GuiGameOver.
+        // Game) and GuiGameOver. Android backgrounding also freezes local worlds.
         let paused = (self.local_server.is_some()
             || self.remote.as_ref().is_some_and(|s| s.is_local()))
-            && !matches!(
-                self.gui.screen,
-                gui::Screen::Game
-                    | gui::Screen::Death
-                    | gui::Screen::Respawning
-                    | gui::Screen::Sleep
-            );
+            && (self.backgrounded()
+                || !matches!(
+                    self.gui.screen,
+                    gui::Screen::Game
+                        | gui::Screen::Death
+                        | gui::Screen::Respawning
+                        | gui::Screen::Sleep
+                ));
         if let Some(server) = &mut self.local_server
             && let Err(e) = server.check().and_then(|_| server.set_paused(paused))
         {
@@ -313,6 +380,8 @@ impl ApplicationHandler for App {
         if self.benchmark.is_some() {
             self.drive_benchmark(event_loop);
         }
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        self.touch_tick(event_loop);
         if let Err(error) = self.update_interactions() {
             self.error = Some(error);
             event_loop.exit();
@@ -382,6 +451,18 @@ impl ApplicationHandler for App {
             {
                 window.request_redraw();
             }
+        }
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        if let Some(hold_due) = self.touch_hold_deadline() {
+            due = due.min(hold_due);
+        }
+        #[cfg(target_os = "android")]
+        if let Some(since) = self.background_at {
+            due = due.min(if self.background_exit {
+                Instant::now() + Duration::from_millis(50)
+            } else {
+                since + Duration::from_secs(15)
+            });
         }
         event_loop.set_control_flow(ControlFlow::WaitUntil(due));
     }

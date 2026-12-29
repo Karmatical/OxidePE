@@ -6,7 +6,50 @@ use crate::{
     terrain::Terrain,
 };
 use glam::{DVec3, Vec3};
-use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source};
+use rodio::{Sink, Source};
+#[cfg(not(target_os = "android"))]
+use rodio::{Decoder, OutputStream, OutputStreamBuilder};
+#[cfg(target_os = "android")]
+use crate::audio::android_output::AudioOutput;
+
+#[cfg(not(target_os = "android"))]
+type AudioStream = OutputStream;
+#[cfg(target_os = "android")]
+type AudioStream = AudioOutput;
+
+#[cfg(not(target_os = "android"))]
+fn open_audio_stream() -> Option<AudioStream> {
+    match OutputStreamBuilder::open_default_stream() {
+        Ok(mut a) => {
+            a.log_on_drop(false);
+            Some(a)
+        }
+        Err(e) => {
+            eprintln!("Audio unavailable: {e}");
+            None
+        }
+    }
+}
+#[cfg(target_os = "android")]
+fn open_audio_stream() -> Option<AudioStream> {
+    match AudioOutput::open() {
+        Some(a) => Some(a),
+        None => {
+            eprintln!("Audio unavailable: OpenSL ES player could not be created");
+            None
+        }
+    }
+}
+#[cfg(not(target_os = "android"))]
+fn audio_format(audio: &AudioStream) -> (u16, u32) {
+    let config = audio.config();
+    (config.channel_count(), config.sample_rate())
+}
+#[cfg(target_os = "android")]
+fn audio_format(audio: &AudioStream) -> (u16, u32) {
+    audio.format()
+}
+
 use std::{
     collections::BTreeMap,
     io::Cursor,
@@ -24,7 +67,7 @@ pub struct Effects {
     last_world_audio: web_time::Instant,
     random: u32,
     sound_random: crate::biome::JavaRandom,
-    audio: Option<OutputStream>,
+    audio: Option<AudioStream>,
     roots: Vec<PathBuf>,
     /// Signals each time a running sound download has more files ready.
     download: Option<std::sync::mpsc::Receiver<()>>,
@@ -36,6 +79,8 @@ pub struct Effects {
     music_sink: Option<Sink>,
     record_sink: Option<(Sink, DVec3, crate::spatial_audio::Gains)>,
     next_music: web_time::Instant,
+    /// Android backgrounds pause the app: no new sounds and no hardware output.
+    suspended: bool,
 }
 /// The download cache as the only root, and the download filling it if it is incomplete.
 #[cfg(not(target_arch = "wasm32"))]
@@ -81,16 +126,7 @@ impl Effects {
             }
         }
         let audio = if enabled {
-            match OutputStreamBuilder::open_default_stream() {
-                Ok(mut a) => {
-                    a.log_on_drop(false);
-                    Some(a)
-                }
-                Err(e) => {
-                    eprintln!("Audio unavailable: {e}");
-                    None
-                }
-            }
+            open_audio_stream()
         } else {
             None
         };
@@ -119,6 +155,7 @@ impl Effects {
             roots,
             download,
             sounds: BTreeMap::new(),
+            suspended: false,
         }
     }
     /// Pick up files a running download has finished since the last frame.
@@ -150,6 +187,40 @@ impl Effects {
         self.random ^= self.random << 5;
         self.random as f32 / u32::MAX as f32
     }
+    /// Stop and later restore all audio after an Android background/foreground
+    /// transition. Immediate: sinks are paused and the output device is paused
+    /// so no music or effects keep playing while the app is not visible.
+    pub fn set_suspended(&mut self, suspended: bool) {
+        if self.suspended == suspended {
+            return;
+        }
+        self.suspended = suspended;
+        if suspended {
+            for active in &self.sinks {
+                active.sink.pause();
+            }
+            if let Some(sink) = &self.music_sink {
+                sink.pause();
+            }
+            if let Some((sink, _, _)) = &self.record_sink {
+                sink.pause();
+            }
+        } else {
+            for active in &self.sinks {
+                active.sink.play();
+            }
+            if let Some(sink) = &self.music_sink {
+                sink.play();
+            }
+            if let Some((sink, _, _)) = &self.record_sink {
+                sink.play();
+            }
+        }
+        #[cfg(target_os = "android")]
+        if let Some(audio) = &self.audio {
+            audio.set_suspended(suspended);
+        }
+    }
     pub fn set_volumes(&mut self, sound: u8, music: u8) {
         self.sound_volume = f32::from(sound) / 100.;
         self.music_volume = f32::from(music) / 100.;
@@ -175,6 +246,9 @@ impl Effects {
         }
     }
     pub fn update_music(&mut self, paused: bool) {
+        if self.suspended {
+            return;
+        }
         if let Some(sink) = &self.music_sink {
             if paused {
                 sink.pause();
@@ -278,7 +352,7 @@ impl Effects {
                 crate::spatial_audio::Stereo::new(source, gains.clone()),
                 0.5 * (1. - position.distance(listener) as f32 / 64.).clamp(0., 1.)
                     * self.sound_volume,
-                (audio.config().channel_count(), audio.config().sample_rate()),
+                (audio_format(audio)),
             );
             self.record_sink = Some((sink, position, gains));
             self.music_sink = None;
@@ -379,6 +453,9 @@ impl Effects {
         pitch: f32,
         spatial: Option<(DVec3, f32, DVec3)>,
     ) {
+        if self.suspended {
+            return;
+        }
         self.sinks.retain(|active| !active.sink.empty());
         if self.audio.is_none() || self.sound_volume == 0. || self.sinks.len() >= 256 {
             return;
@@ -420,7 +497,7 @@ impl Effects {
         });
         let audio = self.audio.as_ref().unwrap();
         let mixer = audio.mixer();
-        let format = (audio.config().channel_count(), audio.config().sample_rate());
+        let format = audio_format(audio);
         let volume_setting = volume * self.sound_volume;
         let sink = if let Some((_, _, gains)) = &spatial {
             start_sound(
@@ -462,7 +539,17 @@ fn decode_clip(bytes: Vec<u8>) -> Option<Box<dyn Source<Item = f32> + Send>> {
             crate::legacy_vorbis::Vorbis::new(Cursor::new(bytes)).ok()?,
         ))
     } else {
-        Some(Box::new(Decoder::try_from(Cursor::new(bytes)).ok()?))
+        // Android builds rodio without the symphonia decoders; Beta's audio
+        // resources are all Ogg Vorbis, which legacy_vorbis decodes.
+        #[cfg(not(target_os = "android"))]
+        {
+            Some(Box::new(Decoder::try_from(Cursor::new(bytes)).ok()?))
+        }
+        #[cfg(target_os = "android")]
+        {
+            let _ = bytes;
+            None
+        }
     }
 }
 

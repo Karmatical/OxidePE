@@ -754,6 +754,15 @@ fn mob_models_are_finite() {
     assert!(mesh.vertices.iter().all(
         |v| v.position.iter().all(|p| p.is_finite()) && matches!(v.mode, 3. | 17. | 35. | 48.)
     ));
+    // Glow (spider eyes) shares mode 48 with UI layers; its packed skin
+    // rectangle must stay far above the small UI layer indices the shader
+    // separates them by (see terrain.wgsl m == 48).
+    assert!(
+        mesh.vertices
+            .iter()
+            .filter(|v| v.mode == 48.)
+            .all(|v| v.tile > 255)
+    );
     assert!(
         mesh.indices
             .iter()

@@ -82,7 +82,7 @@ pub(super) fn buttons(gui: &Gui, w: f32, h: f32) -> Vec<Button> {
             options_nav_buttons(gui, &mut add, w, h);
             options_panel_buttons(gui, &mut add, w, h);
         }
-        Screen::TouchLayout => touch_layout_buttons(&mut add, w, h),
+        Screen::TouchLayout => touch_layout_buttons(gui, &mut add, w, h),
         Screen::VideoSettings | Screen::MultiplayerSettings | Screen::OxideSettings => {
             settings_buttons(gui, &mut add, w, h)
         }
@@ -104,6 +104,15 @@ pub(super) fn buttons(gui: &Gui, w: f32, h: f32) -> Vec<Button> {
                 "Cancel",
                 true,
                 Action::CancelPetName,
+            );
+        }
+        Screen::Username => {
+            add([x, h - 52., 98., 20.], "Save", true, Action::SaveUsername);
+            add(
+                [x + 102., h - 52., 98., 20.],
+                "Cancel",
+                true,
+                Action::CancelUsername,
             );
         }
         Screen::Controls => controls_buttons(gui, &mut add, w, h),
@@ -209,6 +218,13 @@ fn credits_buttons(add: &mut Add<'_>, w: f32, h: f32) {
 }
 
 fn server_list_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
+    // Discoverable from where people join servers, not only Options.
+    add(
+        [w - 100., 4., 84., 20.],
+        "Username...",
+        true,
+        Action::EditUsername,
+    );
     for (i, top, _) in gui.server_layout(h) {
         add(
             [w / 2. - 150., top, 270., SERVER_ROW_HEIGHT - 1.],
@@ -443,8 +459,9 @@ fn pause_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
     );
 }
 
-/// The controls the layout editor moves, in its order: the seven buttons, then the stick.
-pub(super) const EDITOR_CONTROLS: [&str; 8] = [
+/// The controls the layout editor moves: the gameplay buttons, the stick,
+/// Chat, then Drop and Shift (which are visible only in their own screens).
+pub(super) const EDITOR_CONTROLS: [&str; 11] = [
     "Jump",
     "Sneak",
     "Mine",
@@ -453,28 +470,108 @@ pub(super) const EDITOR_CONTROLS: [&str; 8] = [
     "Pause",
     "Walk",
     "Chat",
+    "Drop",
+    "Shift",
+    "Close",
 ];
+
+/// Whether a control belongs to the layout editor's current view. Tap to
+/// Interact hides the Mine and Use buttons in gameplay, so it hides their
+/// editor entries too; their saved offsets stay intact for Crosshair mode.
+pub(super) fn editor_visible(
+    mode: crate::settings::TouchMode,
+    view: crate::ui::gui::LayoutView,
+    index: usize,
+) -> bool {
+    use crate::ui::gui::LayoutView;
+    if view == LayoutView::Zone {
+        return false;
+    }
+    if mode == crate::settings::TouchMode::Tap && matches!(index, 2 | 3) {
+        return false;
+    }
+    match view {
+        LayoutView::Gameplay => index != 9 && index != 10,
+        LayoutView::Inventory => index == 9 || index == 10,
+        LayoutView::Zone => false,
+    }
+}
+
+/// The bottom-left walk-stick activation rectangle in the layout editor's
+/// GUI pixels; the same percentages the game uses on the real window.
+pub(super) fn walk_zone_rect(
+    (width, height): (f32, f32),
+    options: &crate::settings::Settings,
+) -> [f32; 4] {
+    crate::settings::touch_walk_rect(
+        width,
+        height,
+        options.touch_walk_width,
+        options.touch_walk_height,
+    )
+}
+
+/// The two resize grips drawn on the walk zone: a vertical grip on the right
+/// edge (width) and a horizontal grip on the top edge (height), in GUI pixels.
+pub(super) fn zone_handles([x, y, width, height]: [f32; 4]) -> ([f32; 4], [f32; 4]) {
+    let right = [x + width - 11., y + height / 2. - 24., 22., 48.];
+    let top = [x + width / 2. - 24., (y - 11.).max(18.), 48., 22.];
+    (right, top)
+}
+
+/// Which walk-zone grip is under a pointer, with a thumb-sized hit margin.
+pub(super) fn zone_handle_at(
+    (w, h): (f32, f32),
+    options: &crate::settings::Settings,
+    p: [f32; 2],
+) -> Option<crate::ui::gui::ZoneEdge> {
+    let (right, top) = zone_handles(walk_zone_rect((w, h), options));
+    let near = |[x, y, rw, rh]: [f32; 4]| {
+        inside(p, [x - 10., y - 10., rw + 20., rh + 20.])
+    };
+    if near(right) {
+        Some(crate::ui::gui::ZoneEdge::Width)
+    } else if near(top) {
+        Some(crate::ui::gui::ZoneEdge::Height)
+    } else {
+        None
+    }
+}
 
 /// Where the touch controls sit in the layout editor, in GUI pixels. It uses the
 /// same units as the game's GUI-scaled layout, so saved offsets line up.
 pub(super) fn editor_rects(
     (width, height): (f32, f32),
-    offsets: &[[f32; 2]; 8],
-) -> [[f32; 4]; 8] {
+    offsets: &[[f32; 2]; crate::settings::TOUCH_CONTROLS],
+) -> [[f32; 4]; crate::settings::TOUCH_CONTROLS] {
     let (edge, size, gap) = (16., 64., 12.);
     let (top, floor) = ([104., 36.], height - 50.);
-    let (right, inner) = (width - edge - size, width - edge - 2. * size - gap);
+    // Same diamond as the in-game controls: Jump bottom, Sneak right, Mine
+    // left, Use top, around the centre of the old four-button block.
+    let radius = (size + gap) / std::f32::consts::SQRT_2;
+    let (cx, cy) = (width - edge - size / 2. - radius, floor - size / 2. - radius);
+    let at = |dx: f32, dy: f32| [cx + dx - size / 2., cy + dy - size / 2., size, size];
     let mut rects = [
-        [right, floor - size, size, size],
-        [inner, floor - size, size, size],
-        [right, floor - 2. * size - gap, size, size],
-        [inner, floor - 2. * size - gap, size, size],
+        at(0., radius),
+        at(radius, 0.),
+        at(-radius, 0.),
+        at(0., -radius),
         [edge + top[0] + gap, edge, top[0], top[1]],
         [edge, edge, top[0], top[1]],
         // The stick: a ring around the place the thumb starts from.
         [edge, floor - 128., 128., 128.],
         // Chat, after the walk stick so saved layouts keep their places.
         [edge + 2. * (top[0] + gap), edge, 64., top[1]],
+        // Drop (top-right, gameplay only).
+        [width - edge - 48., edge, 48., 48.],
+        // Shift (left) and Close (below the top-left options): containers only.
+        [
+            edge,
+            (height / 2. - 32.).max(edge + top[1] + 2. * gap + top[1]),
+            64.,
+            64.,
+        ],
+        [edge, edge + top[1] + gap, top[0], top[1]],
     ];
     for (rect, offset) in rects.iter_mut().zip(offsets) {
         rect[0] += offset[0];
@@ -584,6 +681,12 @@ fn options_rows(gui: &Gui) -> Vec<(String, Action)> {
             }
             TOUCH_TAB => {
                 add_setting(&mut rows, gui, Setting::TouchSensitivity);
+                add_setting(&mut rows, gui, Setting::TouchMode);
+                add_setting(&mut rows, gui, Setting::AutoJump);
+                add_setting(&mut rows, gui, Setting::TouchHotbarLift);
+                add_setting(&mut rows, gui, Setting::TouchHotbarSize);
+                add_setting(&mut rows, gui, Setting::TouchWalkWidth);
+                add_setting(&mut rows, gui, Setting::TouchWalkHeight);
                 rows.push(("Change Layout...".into(), Action::TouchLayout));
             }
             SOUNDS_TAB => {
@@ -618,6 +721,10 @@ fn options_rows(gui: &Gui) -> Vec<(String, Action)> {
                 // No rows of its own: the pack list fills the panel instead.
             }
             _ => {
+                rows.push((
+                    format!("Username: {}", gui.options.username),
+                    Action::EditUsername,
+                ));
                 for setting in Setting::MULTIPLAYER {
                     add_setting(&mut rows, gui, setting);
                 }
@@ -749,16 +856,52 @@ fn options_panel_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
     // `draw_options_frame`; `buttons` only carries presses.
 }
 
-fn touch_layout_buttons(add: &mut Add<'_>, w: f32, h: f32) {
+fn touch_layout_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
+    // View switcher just above the footer: gameplay controls, container
+    // controls (Close + Shift), and the bottom-left walk activation zone are
+    // alternative screens, not one pile.
+    let view = |active: bool, name: &str| {
+        if active {
+            format!("[{name}]")
+        } else {
+            name.to_owned()
+        }
+    };
+    let (tab_w, gap) = (92., 4.);
+    let left = w / 2. - (3. * tab_w + 2. * gap) / 2.;
+    for (index, (view_id, label)) in [
+        (LayoutView::Gameplay, "Gameplay"),
+        (LayoutView::Inventory, "Inventory"),
+        (LayoutView::Zone, "Walk Zone"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        add(
+            [left + index as f32 * (tab_w + gap), h - 47., tab_w, 18.],
+            &view(gui.layout_view == view_id, label),
+            true,
+            Action::TouchLayoutView(view_id),
+        );
+    }
     // Below the controls, clear of Jump, Mine and the stick.
+    let width = 96.;
+    let gap = 6.;
+    let x = w / 2. - (3. * width + 2. * gap) / 2.;
     add(
-        [w / 2. - 110., h - 26., 100., 20.],
+        [x, h - 26., width, 20.],
+        &format!("Snap: {}", gui.options.touch_snap.label()),
+        true,
+        Action::TouchLayoutSnap,
+    );
+    add(
+        [x + width + gap, h - 26., width, 20.],
         "Reset",
         true,
         Action::TouchLayoutReset,
     );
     add(
-        [w / 2. + 10., h - 26., 100., 20.],
+        [x + 2. * (width + gap), h - 26., width, 20.],
         "Done",
         true,
         Action::TouchLayoutDone,
@@ -799,6 +942,7 @@ fn settings_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
             // Oxide Settings: Logo beside its editor, the mod menus, F3 Watermark
             // beside Credits, then the pet beside its age.
             Screen::OxideSettings if i == 1 => 4,
+            Screen::OxideSettings if i == 4 => 11,
             Screen::OxideSettings if i >= 2 => i + 4,
             _ => i,
         };
@@ -887,13 +1031,19 @@ fn settings_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
     if screen == Screen::MultiplayerSettings {
         let setting = crate::settings::Setting::DisableOsmCosmetics;
         add(
-            [w / 2. + 5., top + 136., 150., 20.],
+            [w / 2. + 5., top + 116., 150., 20.],
             &gui.options.label(setting),
             true,
             Action::Change(setting),
         );
         add(
-            [w / 2. - 155., top + 136., 150., 20.],
+            [w / 2. - 155., top + 116., 150., 20.],
+            "Username...",
+            true,
+            Action::EditUsername,
+        );
+        add(
+            [w / 2. - 155., top + 140., 150., 20.],
             if gui.appearance_cache_busy {
                 "Clearing Cache..."
             } else {

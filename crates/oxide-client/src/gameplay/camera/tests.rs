@@ -315,3 +315,58 @@ fn third_person_pulls_in_at_walls() {
             < 1e-5
     );
 }
+
+
+#[test]
+fn touch_ray_matches_the_view() {
+    let mut camera = Camera::new(&Terrain::empty());
+    camera.look_at(Vec3::ZERO, Vec3::new(1., 0., 0.));
+    let size = (1920, 1080);
+    let center = camera.touch_ray([960., 540.], size);
+    assert!((center - camera.forward()).length() < 1e-5);
+    let forward = camera.forward();
+    let right = Vec3::new(-camera.yaw.sin(), 0., camera.yaw.cos());
+    let up = right.cross(forward).normalize();
+    let right_edge = camera.touch_ray([1920., 540.], size);
+    assert!(right_edge.dot(right) > 0.5);
+    assert!(right_edge.dot(forward) > 0.5);
+    let top_edge = camera.touch_ray([960., 0.], size);
+    assert!(top_edge.dot(up) > 0.5);
+    assert!(top_edge.dot(forward) > 0.5);
+    // Horizontal half-angle follows aspect * tan(fov/2) on a 16:9 window.
+    let tan_half = (camera.fov.to_radians() * 0.5).tan();
+    let right_edge_tan = right_edge.dot(right) / right_edge.dot(forward);
+    assert!((right_edge_tan - (16. / 9.) * tan_half).abs() < 1e-4);
+    // Zooming narrows the same pixel ray.
+    camera.zoom = 2;
+    let zoomed = camera.touch_ray([1920., 540.], size);
+    assert!(zoomed.dot(right) / zoomed.dot(forward) < right_edge_tan);
+    // Straight down still yields a finite ray (up basis does not collapse to NaN).
+    camera.pitch = -std::f32::consts::FRAC_PI_2;
+    let down = camera.touch_ray([960., 0.], size);
+    assert!(down.is_finite() && down.length() > 0.5);
+}
+
+
+#[test]
+fn touch_ray_and_pick_matrix_agree() {
+    let mut camera = Camera::new(&Terrain::empty());
+    camera.look_at(Vec3::new(3., 4., 5.), Vec3::new(8., 6., 11.));
+    let size = (1280, 720);
+    for pixel in [[0., 0.], [640., 360.], [1279., 719.], [120., 600.]] {
+        let ray = camera.touch_ray(pixel, size).as_dvec3();
+        let origin = camera.precise_position();
+        let world = origin + ray * 5.;
+        let rel = (world - origin).as_vec3();
+        let clip = camera.pick_matrix(size.0 as f32 / size.1 as f32)
+            * glam::Vec4::new(rel.x, rel.y, rel.z, 1.);
+        assert!(clip.w > 0.);
+        let ndc = clip.truncate() / clip.w;
+        let projected = [
+            (ndc.x * 0.5 + 0.5) * size.0 as f32,
+            (0.5 - ndc.y * 0.5) * size.1 as f32,
+        ];
+        assert!((projected[0] - pixel[0]).abs() < 0.05, "{pixel:?} -> {projected:?}");
+        assert!((projected[1] - pixel[1]).abs() < 0.05, "{pixel:?} -> {projected:?}");
+    }
+}

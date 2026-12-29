@@ -41,8 +41,11 @@ build_abi() {
     export "AR_${envar}=$toolchain/llvm-ar"
     export "CARGO_TARGET_${envtarget}_LINKER=$toolchain/${prefix}${api}-clang"
     CARGO_TARGET_DIR="$project_root/target/android-build" \
-        cargo build --release --locked -p oxide-client --target "$target"
+        cargo build --release --locked -p oxide-client --lib --target "$target"
     local src="$project_root/target/android-build/$target/release/libmain.so"
+    # Ship stripped libraries: the symbol table is several megabytes in a
+    # release cdylib and the dynamic symbols Android needs are kept.
+    "$toolchain/llvm-strip" --strip-unneeded "$src"
     mkdir -p "$out/$abi"
     cp "$src" "$out/$abi/libmain.so"
 }

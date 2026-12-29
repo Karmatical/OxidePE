@@ -131,6 +131,14 @@ pub enum Setting {
     HandFov,
     Brightness,
     DebugWatermark,
+    F3Overlay,
+    TouchShift,
+    AutoJump,
+    TouchMode,
+    TouchWalkWidth,
+    TouchWalkHeight,
+    TouchHotbarLift,
+    TouchHotbarSize,
     DebugPerformance,
     DisableOsmCosmetics,
     MenuLogo,
@@ -240,11 +248,13 @@ impl Setting {
             Self::MapPlayerMarkerShape | Self::MapPlayerMarkerColor
         )
     }
-    pub const OXIDE: [Self; 4] = [
+    pub const OXIDE: [Self; 6] = [
         Self::MenuLogo,
         Self::DebugWatermark,
         Self::Pet,
         Self::PetAge,
+        Self::F3Overlay,
+        Self::TouchShift,
     ];
     pub const MULTIPLAYER: [Self; 9] = [
         Self::ChatVisible,
@@ -395,6 +405,197 @@ impl MenuBackground {
         }
     }
 }
+/// A Beta player name: 1 to 16 ASCII letters, numbers or underscores.
+pub fn valid_username(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 16
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
+/// Number of touch-layout controls: the original eight plus Drop, Shift and Close.
+pub const TOUCH_CONTROLS: usize = 11;
+/// The walk stick starts only inside this bottom-left zone, as a percentage
+/// of the window's width and height. Defaults leave the upper-left and the
+/// whole right side free for tapping/looking on a phone held in landscape.
+pub const TOUCH_WALK_WIDTH_MIN: u8 = 20;
+pub const TOUCH_WALK_WIDTH_MAX: u8 = 50;
+pub const TOUCH_WALK_HEIGHT_MIN: u8 = 35;
+pub const TOUCH_WALK_HEIGHT_MAX: u8 = 100;
+pub const TOUCH_WALK_WIDTH_DEFAULT: u8 = 40;
+pub const TOUCH_WALK_HEIGHT_DEFAULT: u8 = 50;
+/// Bottom-left rectangle for the walk stick activation zone.
+pub fn touch_walk_rect(width: f32, height: f32, width_pct: u8, height_pct: u8) -> [f32; 4] {
+    let w = f32::from(width_pct.clamp(TOUCH_WALK_WIDTH_MIN, TOUCH_WALK_WIDTH_MAX));
+    let h = f32::from(height_pct.clamp(TOUCH_WALK_HEIGHT_MIN, TOUCH_WALK_HEIGHT_MAX));
+    let zone_w = width * w / 100.;
+    let zone_h = height * h / 100.;
+    [0., height - zone_h, zone_w, zone_h]
+}
+
+/// Optional snap grid for the touch-layout editor (GUI pixels).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SnapGrid {
+    #[default]
+    Off,
+    Small,
+    Medium,
+    Large,
+}
+impl SnapGrid {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Small => "8",
+            Self::Medium => "16",
+            Self::Large => "32",
+        }
+    }
+    fn from_key(value: &str) -> Self {
+        match value.trim() {
+            "8" => Self::Small,
+            "16" => Self::Medium,
+            "32" => Self::Large,
+            _ => Self::Off,
+        }
+    }
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Small,
+            Self::Small => Self::Medium,
+            Self::Medium => Self::Large,
+            Self::Large => Self::Off,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Small => "8 px",
+            Self::Medium => "16 px",
+            Self::Large => "32 px",
+        }
+    }
+    pub fn pixels(self) -> Option<f32> {
+        match self {
+            Self::Off => None,
+            Self::Small => Some(8.),
+            Self::Medium => Some(16.),
+            Self::Large => Some(32.),
+        }
+    }
+}
+
+/// What the F3 overlay shows. Android has no F3 key, so this is a setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum F3Mode {
+    #[default]
+    Off,
+    FpsOnly,
+    Full,
+}
+impl F3Mode {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::FpsOnly => "fps",
+            Self::Full => "full",
+        }
+    }
+    fn from_key(value: &str) -> Self {
+        match value.trim() {
+            "fps" => Self::FpsOnly,
+            "full" => Self::Full,
+            _ => Self::Off,
+        }
+    }
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::FpsOnly,
+            Self::FpsOnly => Self::Full,
+            Self::Full => Self::Off,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::FpsOnly => "FPS only",
+            Self::Full => "Full",
+        }
+    }
+}
+/// How the touch Shift button for quick-transfer clicks behaves: held with
+/// another finger (the default) or tapped on and off.
+/// How touch taps interact with the world. Crosshair keeps the classic
+/// on-screen Mine/Use buttons and centre pick; Tap to Interact removes those
+/// buttons, picks the block or mob under the finger and uses Bedrock's
+/// tap-to-use / hold-to-break rhythm.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TouchMode {
+    #[default]
+    Crosshair,
+    Tap,
+}
+impl TouchMode {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Crosshair => "crosshair",
+            Self::Tap => "tap",
+        }
+    }
+    fn from_key(value: &str) -> Self {
+        if value.trim().eq_ignore_ascii_case("tap") {
+            Self::Tap
+        } else {
+            Self::Crosshair
+        }
+    }
+    pub fn next(self) -> Self {
+        match self {
+            Self::Crosshair => Self::Tap,
+            Self::Tap => Self::Crosshair,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Crosshair => "Crosshair",
+            Self::Tap => "Tap to Interact",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShiftMode {
+    #[default]
+    Hold,
+    Toggle,
+}
+impl ShiftMode {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Hold => "hold",
+            Self::Toggle => "toggle",
+        }
+    }
+    fn from_key(value: &str) -> Self {
+        if value.trim().eq_ignore_ascii_case("toggle") {
+            Self::Toggle
+        } else {
+            Self::Hold
+        }
+    }
+    pub fn next(self) -> Self {
+        match self {
+            Self::Hold => Self::Toggle,
+            Self::Toggle => Self::Hold,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Hold => "Hold",
+            Self::Toggle => "Toggle",
+        }
+    }
+}
 pub fn logo_text(text: &str) -> String {
     let text: String = text
         .chars()
@@ -409,6 +610,23 @@ pub fn logo_text(text: &str) -> String {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
+    /// The player name, also editable from Multiplayer Settings.
+    pub username: String,
+    pub f3_overlay: F3Mode,
+    pub touch_shift: ShiftMode,
+    /// Android/touch: hop one-block obstacles instead of walking into them.
+    /// Only acts while a touch controls the movement, so desktop mouse/keyboard
+    /// movement is unchanged.
+    pub auto_jump: bool,
+    /// Crosshair (classic buttons) or Tap to Interact (Bedrock-style touch).
+    pub touch_mode: TouchMode,
+    /// Bottom-left walk-stick activation zone, in percent of window width/height.
+    pub touch_walk_width: u8,
+    pub touch_walk_height: u8,
+    /// Touch hotbar spacing from the bottom edge, in CSS pixels (0/24/48/72).
+    pub touch_hotbar_lift: u8,
+    /// Scale of the touch hotbar hit band, in percent (75/100/125/150).
+    pub touch_hotbar_size: u8,
     pub minimap: bool,
     pub map_zoom: u8,
     pub map_corner: u8,
@@ -448,6 +666,7 @@ pub struct Settings {
     /// Where the touch controls have been dragged to, in GUI pixels from their
     /// usual places: six buttons, then the walk stick.
     pub touch_layout: Vec<[f32; 2]>,
+    pub touch_snap: SnapGrid,
     pub difficulty: u8,
     pub fancy: bool,
     pub render_distance: u8,
@@ -575,7 +794,8 @@ impl Default for Settings {
             invert_mouse: false,
             sensitivity: 0.5,
             touch_sensitivity: 0.4,
-            touch_layout: vec![[0.; 2]; 8],
+            touch_layout: vec![[0.; 2]; TOUCH_CONTROLS],
+            touch_snap: SnapGrid::Off,
             difficulty: 2,
             fancy: true,
             render_distance: 0,
@@ -607,6 +827,15 @@ impl Default for Settings {
             gamma: 0,
             flight_speed: 10,
             debug_watermark: true,
+            username: "Player".into(),
+            f3_overlay: F3Mode::Off,
+            touch_shift: ShiftMode::Hold,
+            auto_jump: true,
+            touch_mode: TouchMode::Crosshair,
+            touch_walk_width: TOUCH_WALK_WIDTH_DEFAULT,
+            touch_walk_height: TOUCH_WALK_HEIGHT_DEFAULT,
+            touch_hotbar_lift: 24,
+            touch_hotbar_size: 100,
             debug_performance: false,
             disable_osm_cosmetics: false,
             menu_logo: MenuLogo::Original,
@@ -699,6 +928,14 @@ impl Settings {
             Setting::Sound => Some(f32::from(self.sound) / 100.),
             Setting::Sensitivity => Some(self.sensitivity),
             Setting::TouchSensitivity => Some(self.touch_sensitivity),
+            Setting::TouchWalkWidth => Some(
+                f32::from(self.touch_walk_width.saturating_sub(TOUCH_WALK_WIDTH_MIN))
+                    / f32::from(TOUCH_WALK_WIDTH_MAX - TOUCH_WALK_WIDTH_MIN),
+            ),
+            Setting::TouchWalkHeight => Some(
+                f32::from(self.touch_walk_height.saturating_sub(TOUCH_WALK_HEIGHT_MIN))
+                    / f32::from(TOUCH_WALK_HEIGHT_MAX - TOUCH_WALK_HEIGHT_MIN),
+            ),
             Setting::ChatScale => Some(f32::from(self.chat_scale) / 100. - 0.5),
             Setting::ChatOpacity => Some(f32::from(self.chat_opacity) / 100.),
             Setting::ChatFocusedHeight => Some(f32::from(self.chat_focused_height - 20) / 160.),
@@ -725,6 +962,18 @@ impl Settings {
             Setting::Sound => self.sound = (value * 100.).round() as u8,
             Setting::Sensitivity => self.sensitivity = value,
             Setting::TouchSensitivity => self.touch_sensitivity = value,
+            Setting::TouchWalkWidth => {
+                self.touch_walk_width = (u16::from(TOUCH_WALK_WIDTH_MIN)
+                    + (value * f32::from(TOUCH_WALK_WIDTH_MAX - TOUCH_WALK_WIDTH_MIN)).round() as u16)
+                    .clamp(TOUCH_WALK_WIDTH_MIN.into(), TOUCH_WALK_WIDTH_MAX.into())
+                    as u8;
+            }
+            Setting::TouchWalkHeight => {
+                self.touch_walk_height = (u16::from(TOUCH_WALK_HEIGHT_MIN)
+                    + (value * f32::from(TOUCH_WALK_HEIGHT_MAX - TOUCH_WALK_HEIGHT_MIN)).round() as u16)
+                    .clamp(TOUCH_WALK_HEIGHT_MIN.into(), TOUCH_WALK_HEIGHT_MAX.into())
+                    as u8;
+            }
             Setting::ChatScale => self.chat_scale = 50 + (value * 100.).round() as u8,
             Setting::ChatOpacity => self.chat_opacity = (value * 100.).round() as u8,
             Setting::ChatFocusedHeight => {
@@ -770,9 +1019,13 @@ impl Settings {
         let base = self.touch_sensitivity * 0.6 + 0.2;
         f64::from(base * base * base * 8.)
     }
+    /// The bottom-left walk-stick activation zone in window pixels.
+    pub fn walk_zone(&self, width: f32, height: f32) -> [f32; 4] {
+        touch_walk_rect(width, height, self.touch_walk_width, self.touch_walk_height)
+    }
     /// One offset per touch control, padded or trimmed to the eight the layout has.
-    pub fn touch_offsets(&self) -> [[f32; 2]; 8] {
-        let mut offsets = [[0.; 2]; 8];
+    pub fn touch_offsets(&self) -> [[f32; 2]; TOUCH_CONTROLS] {
+        let mut offsets = [[0.; 2]; TOUCH_CONTROLS];
         for (slot, offset) in offsets.iter_mut().zip(&self.touch_layout) {
             if offset.iter().all(|value| value.is_finite()) {
                 *slot = offset.map(|value| value.clamp(-2000., 2000.));
@@ -781,7 +1034,9 @@ impl Settings {
         offsets
     }
     pub fn reset_touch_layout(&mut self) {
-        self.touch_layout = vec![[0.; 2]; 8];
+        self.touch_layout = vec![[0.; 2]; TOUCH_CONTROLS];
+        self.touch_walk_width = TOUCH_WALK_WIDTH_DEFAULT;
+        self.touch_walk_height = TOUCH_WALK_HEIGHT_DEFAULT;
     }
     pub fn label(&self, setting: Setting) -> String {
         use Setting::*;
@@ -897,6 +1152,20 @@ impl Settings {
                 format!("Show OSM Cosmetics: {}", on(!self.disable_osm_cosmetics))
             }
             DebugWatermark => format!("F3 Watermark: {}", on(self.debug_watermark)),
+            F3Overlay => format!("F3 Overlay: {}", self.f3_overlay.label()),
+            TouchShift => format!("Touch Shift: {}", self.touch_shift.label()),
+            AutoJump => format!("Auto Jump: {}", on(self.auto_jump)),
+            TouchMode => format!("Touch Mode: {}", self.touch_mode.label()),
+            TouchWalkWidth => format!("Walk Zone Width: {}%", self.touch_walk_width),
+            TouchWalkHeight => format!("Walk Zone Height: {}%", self.touch_walk_height),
+            TouchHotbarLift => {
+                if self.touch_hotbar_lift == 0 {
+                    "Hotbar Lift: Off".into()
+                } else {
+                    format!("Hotbar Lift: {} px", self.touch_hotbar_lift)
+                }
+            }
+            TouchHotbarSize => format!("Hotbar Touch Size: {}%", self.touch_hotbar_size),
             Pet => format!("Pet: {}", self.pet.label()),
             PetAge => format!(
                 "Pet Age: {}",
@@ -1060,7 +1329,7 @@ impl Settings {
                 }
             }
             InvertMouse => self.invert_mouse = !self.invert_mouse,
-            Sensitivity | TouchSensitivity => {}
+            Sensitivity | TouchSensitivity | TouchWalkWidth | TouchWalkHeight => {}
             Difficulty => self.difficulty = (self.difficulty + 1) % 4,
             Graphics => self.fancy = !self.fancy,
             RenderDistance => self.render_distance = (self.render_distance + 1) % 4,
@@ -1120,6 +1389,26 @@ impl Settings {
             }
             DisableOsmCosmetics => self.disable_osm_cosmetics = !self.disable_osm_cosmetics,
             DebugWatermark => self.debug_watermark = !self.debug_watermark,
+            F3Overlay => self.f3_overlay = self.f3_overlay.next(),
+            TouchShift => self.touch_shift = self.touch_shift.next(),
+            AutoJump => self.auto_jump = !self.auto_jump,
+            TouchMode => self.touch_mode = self.touch_mode.next(),
+            TouchHotbarLift => {
+                self.touch_hotbar_lift = match self.touch_hotbar_lift {
+                    0 => 24,
+                    24 => 48,
+                    48 => 72,
+                    _ => 0,
+                }
+            }
+            TouchHotbarSize => {
+                self.touch_hotbar_size = match self.touch_hotbar_size {
+                    75 => 100,
+                    100 => 125,
+                    125 => 150,
+                    _ => 75,
+                }
+            }
             Pet => self.pet = self.pet.next(),
             PetAge => self.pet_kitten = !self.pet_kitten,
             DebugPerformance => self.debug_performance = !self.debug_performance,
@@ -1240,16 +1529,19 @@ impl Settings {
         {
             s.touch_sensitivity = value.clamp(0., 1.);
         }
+        if let Some(value) = values.get("touch_snap") {
+            s.touch_snap = SnapGrid::from_key(value);
+        }
         if let Some(value) = values.get("touch_layout") {
             if let Ok(offsets) = serde_json::from_str::<Vec<[f32; 2]>>(value) {
                 s.touch_layout = offsets
                     .into_iter()
-                    .take(8)
+                    .take(TOUCH_CONTROLS)
                     .map(|offset| {
                         offset.map(|v| if v.is_finite() { v.clamp(-2000., 2000.) } else { 0. })
                     })
                     .collect();
-                s.touch_layout.resize(8, [0.; 2]);
+                s.touch_layout.resize(TOUCH_CONTROLS, [0.; 2]);
             }
         }
         if let Some(value) = values
@@ -1346,6 +1638,38 @@ impl Settings {
         number!(map_menu_hint_size, 2);
         boolean!(disable_osm_cosmetics, "disable_osm_cosmetics");
         boolean!(debug_watermark, "debug_watermark");
+        if let Some(v) = values.get("username") {
+            let name = v.trim();
+            if valid_username(name) {
+                s.username = name.to_owned();
+            }
+        }
+        if let Some(v) = values.get("f3_overlay") {
+            s.f3_overlay = F3Mode::from_key(v);
+        }
+        if let Some(v) = values.get("touch_shift") {
+            s.touch_shift = ShiftMode::from_key(v);
+        }
+        boolean!(auto_jump, "auto_jump");
+        if let Some(v) = values.get("touch_mode") {
+            s.touch_mode = TouchMode::from_key(v);
+        }
+        if let Some(v) = values.get("touch_walk_width").and_then(|v| v.parse::<u8>().ok()) {
+            s.touch_walk_width = v.clamp(TOUCH_WALK_WIDTH_MIN, TOUCH_WALK_WIDTH_MAX);
+        }
+        if let Some(v) = values.get("touch_walk_height").and_then(|v| v.parse::<u8>().ok()) {
+            s.touch_walk_height = v.clamp(TOUCH_WALK_HEIGHT_MIN, TOUCH_WALK_HEIGHT_MAX);
+        }
+        if let Some(v) = values.get("touch_hotbar_lift").and_then(|v| v.parse::<u8>().ok()) {
+            if matches!(v, 0 | 24 | 48 | 72) {
+                s.touch_hotbar_lift = v;
+            }
+        }
+        if let Some(v) = values.get("touch_hotbar_size").and_then(|v| v.parse::<u8>().ok()) {
+            if matches!(v, 75 | 100 | 125 | 150) {
+                s.touch_hotbar_size = v;
+            }
+        }
         boolean!(pet_kitten, "pet_kitten");
         if let Some(v) = values.get("pet") {
             s.pet = crate::pet::Pet::from_key(v);
@@ -1469,6 +1793,7 @@ impl Settings {
             "touch_layout".into(),
             serde_json::to_string(&self.touch_offsets()).unwrap_or_else(|_| "[]".into()),
         );
+        values.insert("touch_snap".into(), self.touch_snap.key().into());
         values.insert("oxide_flight_bindings".into(), "true".into());
         macro_rules! put {($($field:ident),*)=>{$(values.insert(stringify!($field).into(),self.$field.to_string());)*};}
         put!(
@@ -1567,6 +1892,15 @@ impl Settings {
         );
         values.insert("menu_logo".into(), self.menu_logo.key().into());
         values.insert("menu_background".into(), self.menu_background.key().into());
+        values.insert("username".into(), self.username.clone());
+        values.insert("f3_overlay".into(), self.f3_overlay.key().into());
+        values.insert("touch_shift".into(), self.touch_shift.key().into());
+        values.insert("auto_jump".into(), self.auto_jump.to_string());
+        values.insert("touch_mode".into(), self.touch_mode.key().into());
+        values.insert("touch_walk_width".into(), self.touch_walk_width.to_string());
+        values.insert("touch_walk_height".into(), self.touch_walk_height.to_string());
+        values.insert("touch_hotbar_lift".into(), self.touch_hotbar_lift.to_string());
+        values.insert("touch_hotbar_size".into(), self.touch_hotbar_size.to_string());
         values.insert("pet".into(), self.pet.key().into());
         values.insert("pet_kitten".into(), self.pet_kitten.to_string());
         values.insert(

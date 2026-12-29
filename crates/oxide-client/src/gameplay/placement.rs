@@ -35,6 +35,54 @@ pub fn activated(id: u8) -> bool {
 pub fn activates(state: (u8, u8)) -> bool {
     activated(state.0) && (state.0 != JUKEBOX || state.1 > 0)
 }
+/// Whether right-clicking empty air with this item does something in Beta
+/// 1.7.3: bow (instant shot), snowball/egg, fishing rod, boat, buckets,
+/// milk and the foods (instant heal). Tapping empty air with these sends the
+/// ordinary Use(None) command; tools and blocks still need a block face.
+/// Items whose vanilla use ray comes from the player's eyes and look
+/// direction, not the touched block: bow, thrown items, fishing rod, buckets
+/// and boats. Tap mode keeps the centre crosshair visible for these so they
+/// can be aimed even though the finger is a direct pointer for everything else.
+pub fn uses_camera_ray(id: u16) -> bool {
+    matches!(id, 261 | 332 | 344 | 346 | 325..=327 | 333)
+}
+
+/// Right-click items whose action follows the camera view rather than the
+/// tapped point: bow, snowball, egg and fishing rod. When one is selected and
+/// a mob is tapped, the tap fires the item instead of punching the mob.
+pub fn uses_item_at_view(id: u16) -> bool {
+    matches!(id, 261 | 332 | 344 | 346)
+}
+
+pub fn uses_item_in_air(id: u16) -> bool {
+    matches!(
+        id,
+        261 | 332 | 344 | 346 | 333 | 325..=327 | 335 | 260 | 282 | 297 | 319 | 320 | 322 | 349
+            | 350 | 357
+    )
+}
+
+/// Whether tapping this entity with the held item is the ordinary right-click
+/// use rather than a left-click attack: boats and minecarts are entered/opened,
+/// cows milked with an empty bucket, sheep sheared/dyed, wolves tamed/healed
+/// with a bone or pork, and pigs saddled/mounted.
+pub fn uses_item_on_entity(
+    kind: &crate::entities::Kind,
+    metadata: u8,
+    held: Option<u16>,
+) -> bool {
+    use crate::entities::Kind;
+    match kind {
+        Kind::Object { kind: 1 } => true,             // boat
+        Kind::Object { kind: 10..=12 } => true,       // minecart, chest, furnace
+        Kind::Mob(90) => held == Some(329) || metadata & 1 != 0, // pig
+        Kind::Mob(91) => matches!(held, Some(359 | 351)),        // sheep
+        Kind::Mob(92) => held == Some(325),                      // cow
+        Kind::Mob(95) => matches!(held, Some(352 | 319 | 320)),  // wolf
+        _ => false,
+    }
+}
+
 pub fn item_use_swings(terrain: &Terrain, hit: BlockHit, held: Option<ItemStack>) -> bool {
     let Some(stack) = held.filter(|s| s.count > 0) else {
         return false;

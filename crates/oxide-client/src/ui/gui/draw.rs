@@ -267,6 +267,7 @@ impl Gui {
                     | Screen::Credits
                     | Screen::LogoText
                     | Screen::PetName
+                    | Screen::Username
                     | Screen::Performance
                     | Screen::TouchLayout
                     | Screen::Controls
@@ -297,6 +298,7 @@ impl Gui {
                 | Screen::Credits
                 | Screen::LogoText
                 | Screen::PetName
+                | Screen::Username
                 | Screen::Performance
                 | Screen::TouchLayout
                 | Screen::Controls
@@ -340,6 +342,7 @@ impl Gui {
             Screen::Pause => self.draw_pause(b, w, h),
             Screen::LogoText => self.draw_logo_text(b, w),
             Screen::PetName => self.draw_pet_name(b, w),
+            Screen::Username => self.draw_username(b, w, h),
             Screen::Waypoints => self.draw_waypoints(b, w),
             Screen::AddWaypoint => {
                 b.center("Add Waypoint", w / 2., 48., [1.; 3]);
@@ -863,6 +866,34 @@ impl Gui {
         b.center(codes.trim_end(), w / 2., 164., [1.; 3]);
     }
 
+    fn draw_username(&self, b: &mut Builder<'_>, w: f32, h: f32) {
+        b.center("Username", w / 2., 20., [1.; 3]);
+        b.center(
+            "The name multiplayer joins with",
+            w / 2.,
+            40.,
+            [0.8; 3],
+        );
+        b.text(
+            "1-16 letters, numbers or _",
+            w / 2. - 100.,
+            108.,
+            [0.75; 3],
+        );
+        self.text_field(b, w / 2. - 100., 124., &self.input, true);
+        if !self.username_notice.is_empty() {
+            b.center(&self.username_notice, w / 2., 152., [1., 0.55, 0.55]);
+        } else {
+            b.center(
+                &format!("Current: {}", self.options.username),
+                w / 2.,
+                152.,
+                [0.75; 3],
+            );
+        }
+        let _ = h;
+    }
+
     fn draw_logo_text(&self, b: &mut Builder<'_>, w: f32) {
         b.center("Classic 3D Logo Text", w / 2., 20., [1.; 3]);
         classic_logo(b, w, &crate::settings::logo_text(&self.input));
@@ -945,8 +976,54 @@ impl Gui {
 
     fn draw_touch_layout(&self, b: &mut Builder<'_>, w: f32, h: f32) {
         b.center("Change Layout", w / 2., 14., [1.; 3]);
+        if self.layout_view == LayoutView::Zone {
+            b.center(
+                "Drag the right/top grip to resize the bottom-left walk area",
+                w / 2.,
+                26.,
+                [0.75; 3],
+            );
+            let [x, y, width, height] = layout::walk_zone_rect((w, h), &self.options);
+            b.alpha([x, y, width, height], [0.15, 0.35, 0.55], 0.38);
+            for edge in [
+                [x, y, width, 1.],
+                [x, y + height - 1., width, 1.],
+                [x, y, 1., height],
+                [x + width - 1., y, 1., height],
+            ] {
+                b.alpha(edge, [1.; 3], 0.55);
+            }
+            let (right, top) = layout::zone_handles([x, y, width, height]);
+            for (rect, edge) in [
+                (right, crate::ui::gui::ZoneEdge::Width),
+                (top, crate::ui::gui::ZoneEdge::Height),
+            ] {
+                let lit = self.layout_zone_drag == Some(edge);
+                b.alpha(
+                    rect,
+                    if lit { [0.75, 0.45, 0.2] } else { [0.4; 3] },
+                    if lit { 0.9 } else { 0.6 },
+                );
+            }
+            b.center(
+                "Walk Zone",
+                x + width / 2.,
+                y + height / 2. - 8.,
+                [1.; 3],
+            );
+            b.center(
+                &format!(
+                    "{}% wide x {}% high",
+                    self.options.touch_walk_width, self.options.touch_walk_height
+                ),
+                x + width / 2.,
+                y + height / 2. + 4.,
+                [0.85; 3],
+            );
+            return;
+        }
         b.center(
-            "Drag each control where you want it in the game",
+            "Tap selects, drag moves; view tabs switch sets",
             w / 2.,
             26.,
             [0.75; 3],
@@ -957,11 +1034,22 @@ impl Gui {
             .zip(rects)
             .enumerate()
         {
-            let lit = self.layout_drag.is_some_and(|(drag, _)| drag == index);
+            if !layout::editor_visible(self.options.touch_mode, self.layout_view, index) {
+                continue;
+            }
+            let dragging = self.layout_drag.is_some_and(|(drag, _)| drag == index);
+            let selected = self.layout_selected & (1 << index) != 0;
+            let lit = dragging || selected;
             let [x, y, width, height] = rect;
             b.alpha(
                 [x, y, width, height],
-                if lit { [0.55; 3] } else { [0.; 3] },
+                if dragging {
+                    [0.65, 0.45, 0.2]
+                } else if selected {
+                    [0.25, 0.45, 0.65]
+                } else {
+                    [0.; 3]
+                },
                 if lit { 0.55 } else { 0.35 },
             );
             for edge in [
@@ -970,7 +1058,7 @@ impl Gui {
                 [x, y, 1., height],
                 [x + width - 1., y, 1., height],
             ] {
-                b.alpha(edge, [1.; 3], 0.5);
+                b.alpha(edge, [1.; 3], if lit { 0.8 } else { 0.5 });
             }
             b.center(label, x + width / 2., y + height / 2. - 4., [1.; 3]);
         }

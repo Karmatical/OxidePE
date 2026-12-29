@@ -2,12 +2,7 @@
 //! item, particles, weather and effects.
 
 pub mod ambient_particles;
-#[cfg(not(target_os = "android"))]
 pub mod effects;
-#[cfg(target_os = "android")]
-pub mod effects_android;
-#[cfg(target_os = "android")]
-pub use effects_android as effects;
 pub mod entity_mesh;
 pub mod entity_shadows;
 pub mod equipment;

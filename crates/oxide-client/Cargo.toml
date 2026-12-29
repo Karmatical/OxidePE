@@ -49,14 +49,20 @@ lewton = "0.10.2"
 rodio = "0.21.1"
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
+arboard = { version = "3.7.0", default-features = false }
+# The desktop sound downloader and default texture pack fetch over HTTP(S).
+# Android downloads sounds with the small plain-HTTP client in
+# src/audio/sound_download.rs, so the APK does not carry a TLS stack.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 # SHA-256 of the downloaded default textures; already built for rustls.
 ring = "0.17"
-arboard = { version = "3.7.0", default-features = false }
 
 # Android system UI / soft keyboard helpers use the JNI bridge.
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22.4"
+# Mixing and sinks without cpal: its Android backend needs AAudio (API 26+),
+# while src/audio/android_output.rs feeds OpenSL ES instead (available since API 9).
+rodio = { version = "0.21.1", default-features = false }
 
 # Controllers (src/app/gamepad.rs).
 [target.'cfg(not(any(target_os = "macos", target_arch = "wasm32", target_os = "android")))'.dependencies]

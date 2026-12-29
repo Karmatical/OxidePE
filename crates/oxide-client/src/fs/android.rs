@@ -263,10 +263,11 @@ pub fn hide_system_ui() {
         return;
     }
     let Some(app) = android_app() else { return; };
-    use winit::platform::android::activity::WindowManagerFlags;
-    // Only mark hidden after applying: android_main calls this before the
-    // window exists, and a failed early call must not block every later one.
-    app.set_window_flags(WindowManagerFlags::FULLSCREEN, WindowManagerFlags::FORCE_NOT_FULLSCREEN);
+    // Never call `app.set_window_flags()` from here: this runs inside winit's
+    // Android event callback, which holds android-activity's inner RwLock for
+    // reading, while set_window_flags takes the write side on the same thread,
+    // deadlocking until Android kills the app with an ANR. The immersive flags
+    // below (and the manifest theme) do the work without that lock.
     SYSTEM_UI_HIDDEN.store(true, Ordering::SeqCst);
 
     // JNI: setSystemUiVisibility with immersive sticky flags.

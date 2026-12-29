@@ -19,6 +19,8 @@ pub struct Input {
     pub strafe: f32,
     pub jump: bool,
     pub sneak: bool,
+    /// Touch auto-jump: allowed only while touch is the active input.
+    pub auto_jump: bool,
 }
 
 /// SinglePlayerCommands' changes to EntityPlayerSP's movement, in native singleplayer.
@@ -107,6 +109,9 @@ pub struct Player {
     /// Set on a tick spent in a portal, which closes the open screen.
     pub portal_closes: bool,
     pub cheats: Cheats,
+    /// Ticks to wait after an automatic jump, so a low ceiling cannot make
+    /// the player hop every tick.
+    auto_jump_cooldown: u8,
     /// Alpha 1.2.6's movement: steps that never settle back down, ladders that reach one
     /// block higher, and fluids felt across the whole width.
     pub alpha: bool,
@@ -174,6 +179,7 @@ impl Player {
             portal_trigger: None,
             portal_closes: false,
             cheats: Cheats::default(),
+            auto_jump_cooldown: 0,
             alpha: false,
         }
     }
@@ -192,6 +198,7 @@ impl Player {
         self.on_ground = false;
         self.waiting_for_chunks = false;
         self.in_web = false;
+        self.auto_jump_cooldown = 0;
         self.accumulator = 0.;
         self.walked = 0.;
         self.previous_walked = 0.;
@@ -279,6 +286,83 @@ impl Player {
         self.colliders(terrain, bb).iter().any(|b| b.intersects(bb))
     }
 
+    /// Touch auto-jump: look about three ticks along the intended movement
+    /// direction for a one-block obstacle the player can land on, and jump
+    /// before walking into its face.
+    ///
+    /// The timing comes from Beta's own jump arc: the first three ticks rise
+    /// 0.42, then 0.3332, then 0.2481 (velocity 0.42, gravity 0.08 * 0.98),
+    /// clearing a full block on the third tick. A steady walk moves roughly
+    /// 0.22 blocks per tick, so probing three ticks ahead puts the jump about
+    /// 0.6 blocks before the collision: early enough to feel smooth, late
+    /// enough not to hop at empty ground. Only obstacles with a solid top
+    /// between step height (0.5) and one block count; taller walls, fences,
+    /// and blocks with no standing room above are rejected. Slabs and stairs
+    /// up to step height are ignored because the normal step-up already
+    /// handles them.
+    fn should_auto_jump(
+        &self,
+        terrain: &Terrain,
+        forward: f32,
+        strafe: f32,
+        yaw: f32,
+        accel: f32,
+    ) -> bool {
+        let length = (forward * forward + strafe * strafe).sqrt();
+        if length < 0.1 || f64::from(self.cheats.step) >= 1. - 1e-6 {
+            return false;
+        }
+        let (sin, cos) = crate::geometry::mc_sin_cos(yaw * std::f32::consts::PI / 180.);
+        let (f, s) = (forward / length, strafe / length);
+        let dx = f64::from(s * cos - f * sin);
+        let dz = f64::from(f * cos + s * sin);
+        // Velocity along the intended direction, plus this tick's acceleration.
+        let speed = (self.velocity.x * dx + self.velocity.z * dz).max(0.)
+            + f64::from(accel * length.min(1.));
+        let reach = speed * 3.0;
+        if reach <= 0. {
+            return false;
+        }
+        let probe = body(self.feet + DVec3::new(dx * reach, 0., dz * reach));
+        let step = f64::from(self.cheats.step);
+        let mut candidate = None;
+        for collider in self.colliders(terrain, probe) {
+            if !collider.intersects(probe) {
+                continue;
+            }
+            // Ground and step-height shapes are not obstacles to jump over.
+            if collider.max.y <= self.feet.y + step + 1e-4 {
+                continue;
+            }
+            // Something at head height blocks the jump's landing space, and
+            // something taller than one block cannot be cleared at all.
+            if collider.min.y >= self.feet.y + 1.0 - 1e-4
+                || collider.max.y > self.feet.y + 1.0 + 1e-4
+            {
+                return false;
+            }
+            candidate = Some((
+                collider.max.y,
+                (collider.min.x + collider.max.x) * 0.5,
+                (collider.min.z + collider.max.z) * 0.5,
+            ));
+        }
+        let Some((top, land_x, land_z)) = candidate else {
+            return false;
+        };
+        // Make sure the player can stand on the obstacle's top (two blocks of
+        // headroom above the landing) before hopping onto it.
+        let landing = body(DVec3::new(land_x, top, land_z));
+        if self
+            .colliders(terrain, landing)
+            .iter()
+            .any(|b| b.intersects(landing))
+        {
+            return false;
+        }
+        true
+    }
+
     /// Whether the last tick was spent in a portal: its timer rose, or is full.
     pub fn in_portal(&self) -> bool {
         self.portal_time.1 > self.portal_time.0 || self.portal_time.1 >= 1.
@@ -288,6 +372,7 @@ impl Player {
         self.previous_walked = self.walked;
         self.previous_camera_yaw = self.camera_yaw;
         self.previous_camera_pitch = self.camera_pitch;
+        self.auto_jump_cooldown = self.auto_jump_cooldown.saturating_sub(1);
         // EntityPlayerSP.onLivingUpdate: the portal's tint grows in a portal and fades out of one.
         self.portal_time.0 = self.portal_time.1;
         if std::mem::take(&mut self.in_portal) {
@@ -435,7 +520,21 @@ impl Player {
         } else {
             0.02_f32
         };
-        if input.jump {
+        let auto_jump = input.auto_jump
+            && !input.jump
+            && !in_fluid
+            && !spc_fly
+            && self.flight_speed.is_none()
+            && !input.sneak
+            && self.on_ground
+            && !self.in_web
+            && self.auto_jump_cooldown == 0
+            && !self.on_ladder(terrain)
+            && self.should_auto_jump(terrain, input.forward, input.strafe, yaw, accel);
+        if auto_jump {
+            self.auto_jump_cooldown = 6;
+        }
+        if input.jump || auto_jump {
             if in_fluid {
                 self.velocity.y += f64::from(0.04_f32);
             } else if self.on_ground {
