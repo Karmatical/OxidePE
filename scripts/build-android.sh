@@ -55,7 +55,9 @@ build_abi armeabi-v7a armv7-linux-androideabi armv7a-linux-androideabi 19
 build_abi x86 i686-linux-android i686-linux-android 21
 build_abi x86_64 x86_64-linux-android x86_64-linux-android 21
 
-# Package the built libraries into a signed APK (native-activity, no Java code).
+# Package the built libraries into a signed APK. One small Java Activity
+# (OxideActivity, a NativeActivity subclass) provides the system file picker;
+# the rest of the app is native code.
 package_apk() {
     if [ -z "$sdk" ]; then
         echo "Android SDK not found: set ANDROID_HOME (or ANDROID_SDK_ROOT) to package an APK." >&2
@@ -89,12 +91,25 @@ package_apk() {
     done
 
     echo "Packaging APK with $(basename "$build_tools") / $(basename "$platform")..."
+    local dexdir="$project_root/target/android/dex"
+    rm -rf "$dexdir"
+    mkdir -p "$dexdir/classes"
+    if ! command -v javac >/dev/null 2>&1; then
+        echo "javac is required to build scripts/android/java/com/oxide/client/OxideActivity.java" >&2
+        exit 1
+    fi
+    javac -source 8 -target 8 -Xlint:-options -classpath "$platform/android.jar" \
+        -d "$dexdir/classes" \
+        "$project_root/scripts/android/java/com/oxide/client/OxideActivity.java"
+    "$build_tools/d8" --min-api 19 --lib "$platform/android.jar" \
+        --output "$dexdir" "$dexdir/classes/com/oxide/client/OxideActivity.class"
+    cp "$dexdir/classes.dex" "$stage/classes.dex"
     "$build_tools/aapt" package -f -M "$project_root/scripts/android/AndroidManifest.xml" \
         -S "$project_root/scripts/android/res" \
         -I "$platform/android.jar" -F "$unsigned"
-    (cd "$stage" && zip -q -X -r "$unsigned" lib)
+    (cd "$stage" && zip -q -X -r "$unsigned" lib classes.dex)
 
-    "$build_tools/zipalign" -f 4 "$unsigned" "$aligned"
+    "$build_tools/zipalign" -f -P 16 4 "$unsigned" "$aligned"
 
     if [ ! -f "$keystore" ]; then
         keytool -genkeypair -keystore "$keystore" -storepass android -keypass android \

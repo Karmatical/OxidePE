@@ -194,6 +194,33 @@ fn texture_packs_live_in_last_options_tab() {
 }
 
 #[test]
+fn texture_packs_have_a_manager() {
+    let mut gui = Gui::new(true);
+    gui.open_options();
+    gui.options_category(TEXTURE_PACKS_TAB);
+    let manage = buttons(&gui, 320., 240.)
+        .into_iter()
+        .find(|b| b.action == Action::ManagePacks)
+        .expect("Texture Packs tab has a Manage button");
+    assert_eq!(
+        gui.click(
+            [manage.rect[0] + 4., manage.rect[1] + 4.],
+            (320, 240)
+        ),
+        Some(Action::ManagePacks)
+    );
+    gui.managing_packs = true;
+    let done = buttons(&gui, 320., 240.)
+        .into_iter()
+        .find(|b| b.action == Action::PackManageDone)
+        .expect("manager has a Done button");
+    assert_eq!(
+        gui.click([done.rect[0] + 4., done.rect[1] + 4.], (320, 240)),
+        Some(Action::PackManageDone)
+    );
+}
+
+#[test]
 fn pack_rows_select_on_click() -> anyhow::Result<()> {
     use super::*;
     let atlas = crate::assets::Atlas::load(None, true)?;
@@ -1114,7 +1141,6 @@ fn touch_shift_setting_is_in_oxide_options() {
     let mut gui = Gui::new(true);
     gui.open_options();
     gui.options_category(OXIDE_TAB);
-    gui.options_page = 1;
     let row = buttons(&gui, 320., 240.)
         .into_iter()
         .find(|b| b.action == Action::Change(Setting::TouchShift))
@@ -1153,17 +1179,12 @@ fn touch_hotbar_spacing_options_work() {
     let mut gui = Gui::new(true);
     gui.open_options();
     gui.options_category(TOUCH_TAB);
-    let buttons = buttons(&gui, 320., 240.);
-    let lift = buttons
+    let first_page = buttons(&gui, 320., 240.);
+    let lift = first_page
         .iter()
         .find(|b| b.action == Action::Change(Setting::TouchHotbarLift))
         .expect("Touch tab has the hotbar lift option");
     assert_eq!(lift.label, "Hotbar Lift: 24 px");
-    let size = buttons
-        .iter()
-        .find(|b| b.action == Action::Change(Setting::TouchHotbarSize))
-        .expect("Touch tab has the hotbar touch size option");
-    assert_eq!(size.label, "Hotbar Touch Size: 100%");
     assert_eq!(
         gui.click([lift.rect[0] + 4., lift.rect[1] + 4.], (320, 240)),
         Some(Action::Change(Setting::TouchHotbarLift))
@@ -1175,6 +1196,15 @@ fn touch_hotbar_spacing_options_work() {
     gui.options.change(Setting::TouchHotbarLift);
     assert_eq!(gui.options.touch_hotbar_lift, 0);
     assert_eq!(gui.options.label(Setting::TouchHotbarLift), "Hotbar Lift: Off");
+    // Change Layout now sits under sensitivity on the first page, so the
+    // touch hotbar size row is on the next page at this small height.
+    gui.options_page = 1;
+    let next_page = buttons(&gui, 320., 240.);
+    let size = next_page
+        .iter()
+        .find(|b| b.action == Action::Change(Setting::TouchHotbarSize))
+        .expect("Touch tab has the hotbar touch size option");
+    assert_eq!(size.label, "Hotbar Touch Size: 100%");
     gui.options.change(Setting::TouchHotbarSize);
     assert_eq!(gui.options.touch_hotbar_size, 125);
     assert_eq!(gui.options.label(Setting::TouchHotbarSize), "Hotbar Touch Size: 125%");
@@ -1708,7 +1738,7 @@ fn sensitivity_slider_uses_beta_gui_pixels() {
     gui.options.set_slider(Setting::TouchSensitivity, value);
     assert!(!gui.drag_slider([1000., 900.], size));
     gui.sample_sensitivity_drag([(rect[0] + 4. + 1000.) * scale, 900.], size);
-    assert_eq!(gui.options.touch_sensitivity, 1.);
+    assert_eq!(gui.options.touch_sensitivity, 2.);
     gui.sample_sensitivity_drag([0., -25.], size);
     assert_eq!(gui.options.touch_sensitivity, 0.);
     assert!(
@@ -1718,10 +1748,12 @@ fn sensitivity_slider_uses_beta_gui_pixels() {
     gui.sample_sensitivity_drag([1000., 900.], size);
     assert_eq!(gui.options.touch_sensitivity, 0.);
 
-    gui.options.set_slider(Setting::TouchSensitivity, 0.1234);
+    // The slider spans 0..=2 in 0.05 steps; half-way is the 1.00 default.
+    gui.options.set_slider(Setting::TouchSensitivity, 0.5);
+    assert_eq!(gui.options.touch_sensitivity, 1.0);
     // The thicker 16px knob is centred on x+4+value*(width-8); its left edge
     // snaps to whole pixels, so check the leftmost vertex of the knob run.
-    let knob_edge = ((rect[0] + 4. + 0.1234 * (rect[2] - 8.) - 8.).clamp(rect[0], rect[0] + rect[2] - 16.)) * scale;
+    let knob_edge = ((rect[0] + 4. + 0.5 * (rect[2] - 8.) - 8.).clamp(rect[0], rect[0] + rect[2] - 16.)) * scale;
     let knob = knob_edge;
     let mesh = gui.build(size, [512., 200.], &[6; 256], None);
     assert!(mesh.vertices.iter().any(|vertex| {
@@ -1732,7 +1764,7 @@ fn sensitivity_slider_uses_beta_gui_pixels() {
 
     gui.screen = Screen::Error;
     gui.sample_sensitivity_drag([1000., 900.], size);
-    assert_eq!(gui.options.touch_sensitivity, 0.1234);
+    assert_eq!(gui.options.touch_sensitivity, 1.0);
     assert!(gui.active_slider.is_none());
 }
 
@@ -2243,6 +2275,17 @@ fn touch_layout_editor_moves_its_controls() {
     assert_eq!(super::layout::EDITOR_CONTROLS[8], "Drop");
     assert_eq!(super::layout::EDITOR_CONTROLS[9], "Shift");
     assert_eq!(super::layout::EDITOR_CONTROLS[10], "Close");
+    assert_eq!(super::layout::EDITOR_CONTROLS[11], "Minimap");
+    assert!(super::layout::editor_visible(
+        crate::settings::TouchMode::Tap,
+        crate::ui::gui::LayoutView::Minimap,
+        11
+    ));
+    assert!(!super::layout::editor_visible(
+        crate::settings::TouchMode::Tap,
+        crate::ui::gui::LayoutView::Gameplay,
+        11
+    ));
     let cross = crate::settings::TouchMode::Crosshair;
     assert!(super::layout::editor_visible(cross, crate::ui::gui::LayoutView::Gameplay, 2));
     assert!(super::layout::editor_visible(cross, crate::ui::gui::LayoutView::Gameplay, 3));

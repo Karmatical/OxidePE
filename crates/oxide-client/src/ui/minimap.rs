@@ -199,7 +199,7 @@ pub struct Waypoint {
     pub dimension: i8,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 struct View {
     zoom: u8,
     corner: u8,
@@ -218,6 +218,7 @@ struct View {
     transparent: bool,
     filtering: bool,
     map_scale: u8,
+    offset: [f32; 2],
     compass_size: u8,
     coordinate_size: u8,
     menu_hint_size: u8,
@@ -269,6 +270,7 @@ impl Default for View {
             transparent: false,
             filtering: true,
             map_scale: 0,
+            offset: [0.; 2],
             compass_size: 0,
             coordinate_size: 0,
             menu_hint_size: 0,
@@ -420,6 +422,7 @@ impl Minimap {
             transparent: settings.map_transparent,
             filtering: settings.map_filtering,
             map_scale: settings.map_scale,
+            offset: settings.touch_offsets()[crate::settings::MINIMAP_TOUCH_CONTROL],
             compass_size: settings.map_compass_size,
             coordinate_size: settings.map_coordinate_size,
             menu_hint_size: settings.map_menu_hint_size,
@@ -720,6 +723,16 @@ impl Minimap {
             5.
         } else {
             height - map_width - 5. - caption_height
+        };
+        // The layout editor's Minimap view stores a free offset; clamp it on screen.
+        let (left, top) = if self.large {
+            (left, top)
+        } else {
+            (
+                (left + self.view.offset[0]).clamp(0., (width - map_width).max(0.)),
+                (top + self.view.offset[1])
+                    .clamp(0., (height - map_width - caption_height).max(0.)),
+            )
         };
         let center = Vec2::new(left + radius, top + radius);
         let position = IVec2::new(cell.x, cell.z);

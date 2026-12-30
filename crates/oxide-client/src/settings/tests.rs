@@ -336,6 +336,25 @@ fn f3_panel_defaults_off() -> Result<()> {
     Ok(())
 }
 #[test]
+fn f3_overlay_modes_cycle_in_order() {
+    let mut options = Settings::default();
+    assert!(!options.minimap, "minimap is off by default from r11");
+    assert_eq!(options.f3_overlay, F3Mode::Off);
+    assert_eq!(options.label(Setting::F3Overlay), "F3 Overlay: Off");
+    for (mode, label) in [
+        (F3Mode::FpsOnly, "F3 Overlay: FPS only"),
+        (F3Mode::CoordinatesOnly, "F3 Overlay: Coordinates only"),
+        (F3Mode::FpsAndCoordinates, "F3 Overlay: FPS + Coordinates"),
+        (F3Mode::Full, "F3 Overlay: Full"),
+        (F3Mode::Off, "F3 Overlay: Off"),
+    ] {
+        options.change(Setting::F3Overlay);
+        assert_eq!(options.f3_overlay, mode);
+        assert_eq!(options.label(Setting::F3Overlay), label);
+    }
+}
+
+#[test]
 fn flight_bindings_migrate() -> Result<()> {
     let path =
         std::env::temp_dir().join(format!("oxide-flight-options-{}.txt", std::process::id()));
@@ -601,6 +620,11 @@ fn touch_interaction_settings_round_trip() -> Result<()> {
     assert_eq!(
         options.label(Setting::TouchMode),
         "Touch Mode: Tap to Interact"
+    );
+    assert_eq!(options.touch_sensitivity, 1.0);
+    assert_eq!(
+        options.label(Setting::TouchSensitivity),
+        "Camera Drag Sensitivity: 1.00"
     );
     assert!(options.auto_jump);
     assert_eq!(options.touch_hotbar_lift, 24);

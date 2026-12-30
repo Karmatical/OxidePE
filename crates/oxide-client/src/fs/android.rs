@@ -573,3 +573,55 @@ pub fn hide_soft_input() {
         Ok(())
     });
 }
+
+
+/// Open Android's Storage Access Framework file picker for a texture pack.
+/// `OxideActivity.pickPack` does the UI-thread work and copies the chosen
+/// stream to `files/pack-import.tmp`; the result arrives through
+/// `take_picked_pack` on a later frame, needing no storage permission.
+pub fn pick_texture_pack() -> anyhow::Result<()> {
+    let app = android_app().ok_or_else(|| anyhow::anyhow!("Android app is not ready"))?;
+    if let Some(dir) = internal_data_path() {
+        let _ = std::fs::remove_file(dir.join("pack-pick-result.txt"));
+        let _ = std::fs::remove_file(dir.join("pack-pick-result.txt.tmp"));
+    }
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) };
+    vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+        use jni::objects::JObject;
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr() as jni::sys::jobject) };
+        env.call_method(
+            &activity,
+            jni::jni_str!("pickPack"),
+            jni::jni_sig!("()V"),
+            &[],
+        )?;
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// Poll for the picker's asynchronous result. `None` means still waiting;
+/// `Ok(None)` means the player cancelled; `Ok(Some((temp, name)))` is the
+/// copied ZIP in internal storage and its display name from the provider.
+pub fn take_picked_pack() -> Option<anyhow::Result<Option<(PathBuf, String)>>> {
+    let dir = internal_data_path()?;
+    let result = dir.join("pack-pick-result.txt");
+    let text = std::fs::read_to_string(&result).ok()?;
+    let _ = std::fs::remove_file(&result);
+    let text = text.trim_end_matches(['\r', '\n']);
+    if text == "CANCEL" {
+        return Some(Ok(None));
+    }
+    if let Some(rest) = text.strip_prefix("ERROR:") {
+        return Some(Err(anyhow::anyhow!(rest.trim().to_owned())));
+    }
+    if let Some(name) = text.strip_prefix("OK\n") {
+        let temp = dir.join("pack-import.tmp");
+        if temp.is_file() {
+            return Some(Ok(Some((temp, name.trim().to_owned()))));
+        }
+        return Some(Err(anyhow::anyhow!("the picked file was empty")));
+    }
+    // A partially written result should not be consumed; leave it for next frame.
+    None
+}

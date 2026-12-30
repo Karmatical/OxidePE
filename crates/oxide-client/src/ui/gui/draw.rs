@@ -962,7 +962,11 @@ impl Gui {
     fn draw_options(&self, b: &mut Builder<'_>, w: f32, h: f32) {
         self.draw_options_frame(b, w, h);
         if self.screen == Screen::Options && self.options_tab == TEXTURE_PACKS_TAB {
-            self.draw_pack_list_in_panel(b, w, h);
+            if self.managing_packs {
+                self.draw_pack_manage_in_panel(b, w, h);
+            } else {
+                self.draw_pack_list_in_panel(b, w, h);
+            }
             return;
         }
         if self.screen != Screen::Performance {
@@ -1023,7 +1027,11 @@ impl Gui {
             return;
         }
         b.center(
-            "Tap selects, drag moves; view tabs switch sets",
+            if self.layout_view == LayoutView::Minimap {
+                "Drag the minimap where you want it"
+            } else {
+                "Tap selects, drag moves; view tabs switch sets"
+            },
             w / 2.,
             26.,
             [0.75; 3],
@@ -1191,10 +1199,48 @@ impl Gui {
             px + 2.,
             py + 30.,
             pw - 4.,
-            ph - 30. - 34.,
+            ph - 30. - 64.,
             self.packs.len(),
         );
         crate::menus::texture_packs(b, &l, self.list.scrolled, &self.packs, self.selected);
+        if !self.settings_error.is_empty() {
+            b.text(
+                &fit(&self.settings_error, b, pw - 12.),
+                px + 6.,
+                py + ph - 42.,
+                [1., 0.4, 0.4],
+            );
+        }
+    }
+
+    /// The Texture Packs manager: player-imported packs with a Delete button on
+    /// each row, or a note when there is nothing to manage.
+    fn draw_pack_manage_in_panel(&self, b: &mut Builder<'_>, w: f32, h: f32) {
+        let [px, py, pw, ph] = layout::options_panel(w, h);
+        let entries = layout::user_pack_indices(self);
+        let pages = entries
+            .len()
+            .div_ceil(crate::ui::gui::PACK_MANAGE_ROWS)
+            .max(1);
+        let page = self.pack_manage_page.min(pages - 1);
+        if entries.is_empty() {
+            b.center("No imported texture packs", px + pw / 2., py + 48., [0.8; 3]);
+        }
+        for (row, index) in entries
+            .iter()
+            .skip(page * crate::ui::gui::PACK_MANAGE_ROWS)
+            .take(crate::ui::gui::PACK_MANAGE_ROWS)
+            .enumerate()
+        {
+            if let Some(pack) = self.packs.get(*index) {
+                let name = fit(&pack.name, b, pw - 90.);
+                b.text(&name, px + 6., py + 38. + row as f32 * 26., [1.; 3]);
+            }
+        }
+        if pages > 1 {
+            let label = format!("{} / {pages}", page + 1);
+            b.center(&label, px + pw / 2., py + ph - 50., [0.75; 3]);
+        }
         if !self.settings_error.is_empty() {
             b.text(
                 &fit(&self.settings_error, b, pw - 12.),

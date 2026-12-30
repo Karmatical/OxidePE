@@ -386,7 +386,10 @@ impl Gui {
                     return again.then_some(Action::PlayWorld);
                 }
             }
-            _ if self.screen == Screen::Options && self.options_tab == TEXTURE_PACKS_TAB => {
+            _ if self.screen == Screen::Options
+                && self.options_tab == TEXTURE_PACKS_TAB
+                && !self.managing_packs =>
+            {
                 let l = self.pack_layout(w, h);
                 if let Press::Slot(row, _) = self.list.press(&l, p) {
                     return Some(Action::Select(row));
@@ -631,7 +634,7 @@ impl Gui {
             px + 2.,
             py + 30.,
             pw - 4.,
-            ph - 30. - 34.,
+            ph - 30. - 64.,
             self.packs.len(),
         )
     }

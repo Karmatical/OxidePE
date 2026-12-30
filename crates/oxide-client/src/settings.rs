@@ -415,7 +415,12 @@ pub fn valid_username(name: &str) -> bool {
 }
 
 /// Number of touch-layout controls: the original eight plus Drop, Shift and Close.
-pub const TOUCH_CONTROLS: usize = 11;
+pub const TOUCH_CONTROLS: usize = 12;
+/// Index of the minimap in the saved touch layout offsets.
+pub const MINIMAP_TOUCH_CONTROL: usize = 11;
+/// Camera-drag sensitivity spans 0.00..=2.00. 1.00 was the old maximum and is
+/// now the default; above it reaches faster than the old slider could.
+pub const TOUCH_SENSITIVITY_MAX: f32 = 2.0;
 /// The walk stick starts only inside this bottom-left zone, as a percentage
 /// of the window's width and height. Defaults leave the upper-left and the
 /// whole right side free for tapping/looking on a phone held in landscape.
@@ -492,6 +497,8 @@ pub enum F3Mode {
     #[default]
     Off,
     FpsOnly,
+    CoordinatesOnly,
+    FpsAndCoordinates,
     Full,
 }
 impl F3Mode {
@@ -499,12 +506,16 @@ impl F3Mode {
         match self {
             Self::Off => "off",
             Self::FpsOnly => "fps",
+            Self::CoordinatesOnly => "coords",
+            Self::FpsAndCoordinates => "fps_coords",
             Self::Full => "full",
         }
     }
     fn from_key(value: &str) -> Self {
         match value.trim() {
             "fps" => Self::FpsOnly,
+            "coords" | "coordinates" => Self::CoordinatesOnly,
+            "fps_coords" | "fps+coords" => Self::FpsAndCoordinates,
             "full" => Self::Full,
             _ => Self::Off,
         }
@@ -512,7 +523,9 @@ impl F3Mode {
     pub fn next(self) -> Self {
         match self {
             Self::Off => Self::FpsOnly,
-            Self::FpsOnly => Self::Full,
+            Self::FpsOnly => Self::CoordinatesOnly,
+            Self::CoordinatesOnly => Self::FpsAndCoordinates,
+            Self::FpsAndCoordinates => Self::Full,
             Self::Full => Self::Off,
         }
     }
@@ -520,6 +533,8 @@ impl F3Mode {
         match self {
             Self::Off => "Off",
             Self::FpsOnly => "FPS only",
+            Self::CoordinatesOnly => "Coordinates only",
+            Self::FpsAndCoordinates => "FPS + Coordinates",
             Self::Full => "Full",
         }
     }
@@ -760,7 +775,7 @@ pub const CONTROLS: [(&str, KeyCode); 18] = [
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            minimap: true,
+            minimap: false,
             map_zoom: 1,
             map_corner: 1,
             map_round: false,
@@ -794,7 +809,7 @@ impl Default for Settings {
             sound: 100,
             invert_mouse: false,
             sensitivity: 0.5,
-            touch_sensitivity: 0.4,
+            touch_sensitivity: 1.0,
             touch_layout: vec![[0.; 2]; TOUCH_CONTROLS],
             touch_snap: SnapGrid::Off,
             difficulty: 2,
@@ -928,7 +943,7 @@ impl Settings {
             Setting::Music => Some(f32::from(self.music) / 100.),
             Setting::Sound => Some(f32::from(self.sound) / 100.),
             Setting::Sensitivity => Some(self.sensitivity),
-            Setting::TouchSensitivity => Some(self.touch_sensitivity),
+            Setting::TouchSensitivity => Some(self.touch_sensitivity / TOUCH_SENSITIVITY_MAX),
             Setting::TouchWalkWidth => Some(
                 f32::from(self.touch_walk_width.saturating_sub(TOUCH_WALK_WIDTH_MIN))
                     / f32::from(TOUCH_WALK_WIDTH_MAX - TOUCH_WALK_WIDTH_MIN),
@@ -962,7 +977,11 @@ impl Settings {
             Setting::Music => self.music = (value * 100.).round() as u8,
             Setting::Sound => self.sound = (value * 100.).round() as u8,
             Setting::Sensitivity => self.sensitivity = value,
-            Setting::TouchSensitivity => self.touch_sensitivity = value,
+            Setting::TouchSensitivity => {
+                // 0.05 steps: two decimals stay readable and cover 0.00..=2.00.
+                self.touch_sensitivity =
+                    ((value * TOUCH_SENSITIVITY_MAX * 20.).round() / 20.).clamp(0., TOUCH_SENSITIVITY_MAX);
+            }
             Setting::TouchWalkWidth => {
                 self.touch_walk_width = (u16::from(TOUCH_WALK_WIDTH_MIN)
                     + (value * f32::from(TOUCH_WALK_WIDTH_MAX - TOUCH_WALK_WIDTH_MIN)).round() as u16)
@@ -1132,8 +1151,8 @@ impl Settings {
                 value => format!("Sensitivity: {}%", (value * 200.) as u32),
             },
             TouchSensitivity => format!(
-                "Camera Drag Sensibility: {}",
-                (self.touch_sensitivity * 100.).round() / 100.
+                "Camera Drag Sensitivity: {:.2}",
+                self.touch_sensitivity
             ),
             Difficulty => format!(
                 "Difficulty: {}",
@@ -1528,7 +1547,7 @@ impl Settings {
             .and_then(|v| v.parse::<f32>().ok())
             .filter(|v| v.is_finite())
         {
-            s.touch_sensitivity = value.clamp(0., 1.);
+            s.touch_sensitivity = value.clamp(0., TOUCH_SENSITIVITY_MAX);
         }
         if let Some(value) = values.get("touch_snap") {
             s.touch_snap = SnapGrid::from_key(value);

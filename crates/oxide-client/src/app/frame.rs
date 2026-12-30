@@ -198,7 +198,23 @@ impl App {
             .then_some(self.gui.options.flight_speed);
         let f3_mode = self.gui.options.f3_overlay;
         self.hud.show_debug = f3_mode == settings::F3Mode::Full;
-        self.hud.fps_only = f3_mode == settings::F3Mode::FpsOnly;
+        self.hud.fps_only = matches!(
+            f3_mode,
+            settings::F3Mode::FpsOnly | settings::F3Mode::FpsAndCoordinates
+        );
+        self.hud.show_coordinates = matches!(
+            f3_mode,
+            settings::F3Mode::CoordinatesOnly | settings::F3Mode::FpsAndCoordinates
+        );
+        if self.hud.show_coordinates {
+            // Rounded block coordinates only; the full F3 view keeps decimals.
+            let feet = self.camera.network_pose().feet;
+            self.hud.coordinates = [
+                feet.x.floor() as i32,
+                feet.y.floor() as i32,
+                feet.z.floor() as i32,
+            ];
+        }
         self.hud.fps = self.frame_meter.fps as f32;
         self.hud.debug.hide_watermark = !self.gui.options.debug_watermark;
         self.hud.debug.performance = self.gui.options.debug_performance;
@@ -718,7 +734,6 @@ impl App {
             let minimap_started = Instant::now();
             if self.gui.options.minimap
                 && self.hud_visible
-                && self.gui.options.f3_overlay == settings::F3Mode::Off
                 && self.gui.screen == gui::Screen::Game
                 && inventory.window.is_none()
                 && self.items.viewer.is_none()

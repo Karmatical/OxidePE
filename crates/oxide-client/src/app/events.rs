@@ -176,6 +176,8 @@ impl ApplicationHandler for App {
         // focus change; re-hide at most once a second (see android.rs).
         #[cfg(target_os = "android")]
         crate::fs::android::hide_system_ui_if_stale();
+        #[cfg(target_os = "android")]
+        self.poll_pack_import();
         self.update_pad(event_loop);
         #[cfg(target_arch = "wasm32")]
         {

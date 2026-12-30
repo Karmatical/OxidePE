@@ -1012,6 +1012,42 @@ fn auto_jump_ignores_block_beside_path() {
 }
 
 #[test]
+fn auto_jump_ignores_a_tall_wall_brushed_at_an_angle() {
+    let mut terrain = floor();
+    // A one-block step ahead (x=8, z=6) with a two-block wall alongside the
+    // player's diagonal path (x=9, z=4..5). Walking diagonally toward the step
+    // brushes that tall wall with the probe's shoulder; it must not veto the
+    // step ahead, which has clear landing space.
+    terrain.set_remote_block(IVec3::new(8, 1, 6), block::STONE, 0);
+    for z in [4, 5] {
+        for y in 1..=2 {
+            terrain.set_remote_block(IVec3::new(9, y, z), block::STONE, 0);
+        }
+    }
+    let mut player = Player::new(DVec3::new(8.5, 1.0, 4.5));
+    let mut jumped = false;
+    let mut highest = player.feet.y;
+    for _ in 0..50 {
+        player.advance(
+            TICK,
+            &terrain,
+            Input {
+                forward: 1.0,
+                auto_jump: true,
+                ..Default::default()
+            },
+            -18.0,
+        );
+        highest = highest.max(player.feet.y);
+        if player.velocity.y > 0.3 {
+            jumped = true;
+        }
+    }
+    assert!(jumped, "diagonal approach beside a wall should still jump the step");
+    assert!(highest > 1.5, "never left the ground: {highest}");
+}
+
+#[test]
 fn auto_jump_requires_the_input_flag() {
     let mut terrain = floor();
     terrain.set_remote_block(IVec3::new(8, 1, 6), block::STONE, 0);

@@ -115,6 +115,8 @@ impl Screen {
         )
     }
 }
+/// How many imported packs the manager lists per page.
+pub const PACK_MANAGE_ROWS: usize = 5;
 /// ScreenShotHelper's chat line, ahead of the file name.
 pub const SCREENSHOT_SAVED: &str = "Saved screenshot as ";
 /// What a screenshot's file name links to in `chat_link_hits`; never a web address.
@@ -213,6 +215,13 @@ pub enum Action {
     Rebind(usize),
     TexturePacks,
     PackDone,
+    /// Pick a texture pack ZIP with Android's system file picker (no storage permission).
+    ImportPack,
+    /// Show the texture-pack manager (delete imported packs).
+    ManagePacks,
+    PackManagePage(bool),
+    PackManageDone,
+    DeletePack(usize),
     OpenPackFolder,
     /// The missing-textures screen: download the default pack again, then look for added packs.
     RetryTextures,
@@ -262,6 +271,7 @@ pub enum LayoutView {
     Gameplay,
     Inventory,
     Zone,
+    Minimap,
 }
 /// The edge handle being dragged in the layout editor's Walk Zone view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -369,6 +379,9 @@ pub struct Gui {
     pub graphics_backend_override: Option<crate::settings::GraphicsBackend>,
     pub packs: Vec<crate::assets::TexturePack>,
     pub selected: Option<usize>,
+    /// Texture Packs tab is showing the delete/import manager instead of the list.
+    pub managing_packs: bool,
+    pub pack_manage_page: usize,
     pub pending_binding: Option<usize>,
     pub world_name: String,
     pub world_seed: String,
@@ -460,6 +473,8 @@ impl Gui {
     pub fn options_category(&mut self, tab: usize) {
         self.options_tab = tab.min(OPTIONS_TABS.len() - 1);
         self.options_page = 0;
+        self.managing_packs = false;
+        self.pack_manage_page = 0;
         self.screen = Screen::Options;
     }
     /// Turns the Options panel by one page, clamped to the pages that fit at `h`.
@@ -616,6 +631,8 @@ impl Gui {
             graphics_backend_override: None,
             packs: Vec::new(),
             selected: None,
+            managing_packs: false,
+            pack_manage_page: 0,
             pending_binding: None,
             world_name: "New World".into(),
             world_seed: String::new(),

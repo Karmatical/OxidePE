@@ -226,6 +226,57 @@ impl App {
         }
         Ok(())
     }
+    /// Handle the Android SAF pack picker's asynchronous result, if it has
+    /// arrived. The Java activity copies the chosen URI to internal storage;
+    /// this validates the ZIP, installs it in the texture pack folder and
+    /// selects it. Called from `about_to_wait` while the picker may be open.
+    #[cfg(target_os = "android")]
+    pub(super) fn poll_pack_import(&mut self) {
+        let Some(result) = crate::fs::android::take_picked_pack() else {
+            return;
+        };
+        match result {
+            Ok(None) => self.gui.settings_error.clear(),
+            Ok(Some((temp, name))) => match assets::install_picked_pack(&temp, &name) {
+                Ok(path) => {
+                    self.gui.settings_error.clear();
+                    if let Err(error) = self.refresh_texture_packs() {
+                        self.gui.settings_error = format!("Could not list packs: {error:#}");
+                        return;
+                    }
+                    if let Some(index) = self
+                        .gui
+                        .packs
+                        .iter()
+                        .position(|pack| pack.path.as_deref() == Some(path.as_path()))
+                    {
+                        match self.select_texture_pack(index) {
+                            Ok(()) => {
+                                if self.gui.screen == gui::Screen::MissingTextures
+                                    && !self.atlas.missing_textures
+                                {
+                                    self.gui.textures_problem.clear();
+                                    self.gui.settings_error.clear();
+                                    self.gui.screen = gui::Screen::Main;
+                                }
+                            }
+                            Err(error) => {
+                                self.gui.settings_error =
+                                    format!("Could not load pack: {error:#}");
+                            }
+                        }
+                    }
+                }
+                Err(error) => {
+                    let _ = std::fs::remove_file(&temp);
+                    self.gui.settings_error = format!("Could not import pack: {error:#}");
+                }
+            },
+            Err(error) => {
+                self.gui.settings_error = format!("Could not import pack: {error:#}");
+            }
+        }
+    }
     /// Leave the missing-textures screen once textures exist: the default pack if it has
     /// arrived (downloading it again when `download` is set), else the first added pack with
     /// its own terrain. Returns whether the game can continue.
@@ -742,6 +793,70 @@ impl App {
             // Texture packs live in Options' last category: entering that
             // tab refreshes the list (see Action::OptionsTab).
             Action::TexturePacks => {}
+            Action::ImportPack => {
+                #[cfg(target_os = "android")]
+                {
+                    self.gui.settings_error.clear();
+                    crate::fs::android::pick_texture_pack()?;
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    anyhow::bail!("Importing a texture pack is available on Android")
+                }
+            }
+            Action::ManagePacks => {
+                self.gui.managing_packs = true;
+                self.gui.pack_manage_page = 0;
+                self.gui.settings_error.clear();
+            }
+            Action::PackManageDone => {
+                self.gui.managing_packs = false;
+                self.gui.pack_manage_page = 0;
+                self.gui.settings_error.clear();
+            }
+            Action::PackManagePage(forward) => {
+                let count = self
+                    .gui
+                    .packs
+                    .iter()
+                    .filter(|p| p.path.as_deref().is_some_and(assets::is_user_pack))
+                    .count();
+                let pages = count.div_ceil(crate::ui::gui::PACK_MANAGE_ROWS).max(1);
+                self.gui.pack_manage_page = if forward {
+                    (self.gui.pack_manage_page + 1).min(pages - 1)
+                } else {
+                    self.gui.pack_manage_page.saturating_sub(1)
+                };
+            }
+            Action::DeletePack(index) => {
+                if let Some(path) = self
+                    .gui
+                    .packs
+                    .get(index)
+                    .and_then(|pack| pack.path.clone())
+                {
+                    match assets::delete_pack(&path) {
+                        Ok(()) => {
+                            self.gui.settings_error.clear();
+                            self.refresh_texture_packs()?;
+                            let count = self
+                                .gui
+                                .packs
+                                .iter()
+                                .filter(|p| p.path.as_deref().is_some_and(assets::is_user_pack))
+                                .count();
+                            let pages = count
+                                .div_ceil(crate::ui::gui::PACK_MANAGE_ROWS)
+                                .max(1);
+                            self.gui.pack_manage_page =
+                                self.gui.pack_manage_page.min(pages - 1);
+                        }
+                        Err(error) => {
+                            self.gui.settings_error = format!("Could not delete pack: {error:#}");
+                        }
+                    }
+                }
+            }
             Action::OpenPackFolder => {
                 let path = assets::texture_pack_folder();
                 std::fs::create_dir_all(&path)?;

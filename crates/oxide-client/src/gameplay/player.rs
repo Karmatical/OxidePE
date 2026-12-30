@@ -325,7 +325,7 @@ impl Player {
         }
         let probe = body(self.feet + DVec3::new(dx * reach, 0., dz * reach));
         let step = f64::from(self.cheats.step);
-        let mut candidate = None;
+        let mut candidate: Option<(f64, f64, f64, f64)> = None;
         for collider in self.colliders(terrain, probe) {
             if !collider.intersects(probe) {
                 continue;
@@ -334,20 +334,30 @@ impl Player {
             if collider.max.y <= self.feet.y + step + 1e-4 {
                 continue;
             }
-            // Something at head height blocks the jump's landing space, and
-            // something taller than one block cannot be cleared at all.
+            // Tall walls and overhangs do not veto the jump on their own:
+            // when walking at an angle along a wall the probe box brushes the
+            // wall beside the path, and the landing-space test below already
+            // rejects a step whose own top or headroom is blocked.
             if collider.min.y >= self.feet.y + 1.0 - 1e-4
                 || collider.max.y > self.feet.y + 1.0 + 1e-4
             {
-                return false;
+                continue;
             }
-            candidate = Some((
-                collider.max.y,
-                (collider.min.x + collider.max.x) * 0.5,
-                (collider.min.z + collider.max.z) * 0.5,
-            ));
+            let land_x = (collider.min.x + collider.max.x) * 0.5;
+            let land_z = (collider.min.z + collider.max.z) * 0.5;
+            let (vx, vz) = (land_x - self.feet.x, land_z - self.feet.z);
+            let forward = vx * dx + vz * dz;
+            let lateral = (vx * dz - vz * dx).abs();
+            // Ignore a step that is only beside the path (probe shoulder
+            // overlap) or behind the player; keep the nearest one ahead.
+            if forward < 0.1 || lateral > 0.8 {
+                continue;
+            }
+            if candidate.is_none_or(|(_, _, _, forward_best)| forward < forward_best) {
+                candidate = Some((collider.max.y, land_x, land_z, forward));
+            }
         }
-        let Some((top, land_x, land_z)) = candidate else {
+        let Some((top, land_x, land_z, _)) = candidate else {
             return false;
         };
         // Make sure the player can stand on the obstacle's top (two blocks of
