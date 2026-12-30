@@ -235,7 +235,11 @@ fn image_with_model(bytes: &[u8], cape: bool) -> Result<(RgbaImage, bool, bool)>
     Ok((square, modern, slim))
 }
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-fn get(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>> {
+type HttpAgent = ureq::Agent;
+#[cfg(target_os = "android")]
+struct HttpAgent;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+fn get(agent: &HttpAgent, url: &str) -> Result<Vec<u8>> {
     let mut response = agent.get(url).call()?;
     let mut data = Vec::new();
     response
@@ -246,8 +250,14 @@ fn get(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>> {
     ensure!(data.len() <= 1024 * 1024, "Appearance response too large");
     Ok(data)
 }
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-fn fetch(name: &str, agent: &ureq::Agent) -> Result<Download> {
+/// Android has no bundled TLS stack: use the platform HTTP connection.
+#[cfg(target_os = "android")]
+fn get(_agent: &HttpAgent, url: &str) -> Result<Vec<u8>> {
+    ensure!(url.starts_with("https://"), "Appearance URLs must be HTTPS");
+    crate::net::android_http::get(url, 1024 * 1024)
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn fetch(name: &str, agent: &HttpAgent) -> Result<Download> {
     ensure!(valid_name(name), "Invalid username");
     let id: serde_json::Value = serde_json::from_slice(&get(
         agent,
@@ -338,11 +348,11 @@ fn combine(
     appearance.classic = hydra.classic;
     Ok(appearance)
 }
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(target_arch = "wasm32"))]
 fn resolved(
     name: &str,
     root: &Path,
-    agent: &ureq::Agent,
+    agent: &HttpAgent,
     fallback: &RgbaImage,
     access: CacheAccess<'_>,
 ) -> Result<Download> {
@@ -529,8 +539,10 @@ impl Appearances {
         let cache = Arc::new(CacheState::new(crate::settings::root().join("cache")));
         let stop = Arc::new(AtomicBool::new(false));
         let osm_disabled = Arc::new(AtomicBool::new(false));
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-        for i in 0..2 {
+        #[cfg(not(target_arch = "wasm32"))]
+        let workers = if cfg!(target_os = "android") { 1 } else { 2 };
+        #[cfg(not(target_arch = "wasm32"))]
+        for i in 0..workers {
             let rx = rx.clone();
             let tx = tx.clone();
             let root = root.clone();
@@ -541,7 +553,10 @@ impl Appearances {
             std::thread::Builder::new()
                 .name(format!("player-appearance-{i}"))
                 .spawn(move || {
-                    let agent: ureq::Agent = ureq::Agent::config_builder()
+                    #[cfg(target_os = "android")]
+                    let agent = HttpAgent;
+                    #[cfg(not(target_os = "android"))]
+                    let agent: HttpAgent = ureq::Agent::config_builder()
                         .timeout_global(Some(Duration::from_secs(8)))
                         .max_redirects(0)
                         .build()

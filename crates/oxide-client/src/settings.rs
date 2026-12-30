@@ -18,6 +18,15 @@ pub fn offline() -> bool {
     OFFLINE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// First-run multiplayer welcome: shown once to new players still using the
+/// default offline name "Player". A small marker file remembers dismissal.
+pub fn multiplayer_intro_seen() -> bool {
+    crate::fs::is_file(&root().join("multiplayer-welcome.seen"))
+}
+pub fn mark_multiplayer_intro_seen() {
+    let _ = std::fs::write(root().join("multiplayer-welcome.seen"), b"1");
+}
+
 pub fn root() -> PathBuf {
     #[cfg(target_os = "android")]
     {

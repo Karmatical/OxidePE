@@ -138,3 +138,74 @@ fn hydra_worlds_load() -> Result<()> {
     std::fs::remove_dir_all(root)?;
     Ok(())
 }
+#[test]
+fn world_zip_export_and_import_roundtrip() -> Result<()> {
+    use std::io::Write as _;
+    let root = std::env::temp_dir().join(format!("oxide-zip-test-{}", std::process::id()));
+    let saves = root.join("saves");
+    let world = create(&saves, "Exported World", "42")?;
+    let level = world.path.join("world");
+    crate::world_save::create(&level, "Exported World", 42)?;
+    std::fs::create_dir_all(level.join("DIM-1/region"))?;
+    std::fs::write(level.join("DIM-1/region/r.0.0.mcr"), b"region-bytes")?;
+    let zip = root.join("export.zip");
+    export_world_zip(&saves, &world, &zip)?;
+    {
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&zip)?)?;
+        assert!(archive.by_name("oxide-world.json").is_ok());
+        assert!(archive.by_name("world/level.dat").is_ok());
+        assert!(archive.by_name("world/DIM-1/region/r.0.0.mcr").is_ok());
+    }
+    let target = root.join("restored");
+    let imported = import_world_zip(&target, &zip)?;
+    assert_eq!(imported.name, "Exported World");
+    assert_eq!(imported.seed, "42");
+    assert!(level_dir(&imported).join("level.dat").is_file());
+    assert!(level_dir(&imported).join("DIM-1/region/r.0.0.mcr").is_file());
+    assert_eq!(list(&target)?.len(), 1);
+    // An R11-layout world folder (hydra-world.json + world/level.dat) zipped
+    // inside a top-level folder imports too.
+    let folder = root.join("legacy").join("OldR11");
+    crate::world_save::create(&folder.join("world"), "R11 World", 7)?;
+    std::fs::write(
+        folder.join("hydra-world.json"),
+        r#"{"name":"R11 World","seed":"7"}"#,
+    )?;
+    let legacy_zip = root.join("legacy.zip");
+    {
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(&legacy_zip)?);
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, path) in [
+            ("OldR11/hydra-world.json", folder.join("hydra-world.json")),
+            ("OldR11/world/level.dat", folder.join("world/level.dat")),
+        ] {
+            writer.start_file(name, options)?;
+            writer.write_all(&std::fs::read(path)?)?;
+        }
+        writer.finish()?;
+    }
+    let imported_r11 = import_world_zip(&target, &legacy_zip)?;
+    assert_eq!(imported_r11.name, "R11 World");
+    assert_eq!(imported_r11.seed, "7");
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
+fn world_zip_rejects_unsafe_paths() -> Result<()> {
+    use std::io::Write as _;
+    let root = std::env::temp_dir().join(format!("oxide-zip-bad-{}", std::process::id()));
+    std::fs::create_dir_all(&root)?;
+    let zip = root.join("bad.zip");
+    {
+        let mut writer = zip::ZipWriter::new(std::fs::File::create(&zip)?);
+        writer.start_file("../escape.txt", zip::write::SimpleFileOptions::default())?;
+        writer.write_all(b"nope")?;
+        writer.finish()?;
+    }
+    let saves = root.join("saves");
+    assert!(import_world_zip(&saves, &zip).is_err());
+    assert!(!root.join("escape.txt").exists());
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}

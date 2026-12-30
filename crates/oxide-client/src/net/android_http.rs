@@ -54,7 +54,7 @@ pub(crate) fn get(url: &str, limit: usize) -> Result<Vec<u8>> {
         let ua_key = env.new_string("User-Agent")?;
         let ua_value = env.new_string("OxideClient/0.1")?;
         let accept_key = env.new_string("Accept")?;
-        let accept_value = env.new_string("application/json")?;
+        let accept_value = env.new_string("*/*")?;
         let _ = env.call_method(
             &conn,
             jni::jni_str!("setRequestProperty"),

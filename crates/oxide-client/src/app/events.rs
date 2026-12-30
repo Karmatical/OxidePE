@@ -178,6 +178,7 @@ impl ApplicationHandler for App {
         crate::fs::android::hide_system_ui_if_stale();
         #[cfg(target_os = "android")]
         self.poll_pack_import();
+        self.poll_world_transfer();
         self.update_pad(event_loop);
         #[cfg(target_arch = "wasm32")]
         {
@@ -248,6 +249,8 @@ impl ApplicationHandler for App {
                             .worlds
                             .iter()
                             .position(|w| w.path.canonicalize().ok().as_ref() == Some(&world.path));
+                        self.gui.settings_error.clear();
+                        self.gui.world_notice = "World imported.".into();
                     }
                 }
                 Ok(_) => {}
@@ -259,6 +262,11 @@ impl ApplicationHandler for App {
         // Android background grace: after 15 seconds, save any local world and
         // leave the Activity so the OS can reclaim the process. Returning
         // before then cancels this in `start()` and rebuilds the renderer.
+        #[cfg(target_os = "android")]
+        if self.world_import_picker || self.world_export_temp.is_some() || self.pack_picker_open {
+            // A system document picker is in front of us; stay alive until it returns.
+            self.background_at = None;
+        }
         #[cfg(target_os = "android")]
         if let Some(since) = self.background_at {
             if self.background_exit {

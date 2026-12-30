@@ -46,6 +46,7 @@ pub(super) fn buttons(gui: &Gui, w: f32, h: f32) -> Vec<Button> {
         Screen::Main => main_menu_buttons(&mut add, w, h),
         Screen::Credits => credits_buttons(&mut add, w, h),
         Screen::Multiplayer => server_list_buttons(gui, &mut add, w, h),
+        Screen::MultiplayerIntro => multiplayer_intro_buttons(&mut add, w, h),
         Screen::SaveLogin => save_login_buttons(&mut add, w, h),
         Screen::LoginSettings => login_settings_buttons(gui, &mut add, w, h),
         Screen::DeleteServer => delete_server_buttons(&mut add, w),
@@ -214,6 +215,29 @@ fn credits_buttons(add: &mut Add<'_>, w: f32, h: f32) {
         "Done",
         true,
         Action::CreditsDone,
+    );
+}
+
+/// The first-run multiplayer welcome panel, centred in GUI pixels.
+pub(super) fn intro_panel(w: f32, h: f32) -> [f32; 4] {
+    let width = (w - 20.).min(286.);
+    let height = 140.;
+    [((w - width) / 2.).floor(), ((h - height) / 2.).floor(), width, height]
+}
+
+fn multiplayer_intro_buttons(add: &mut Add<'_>, w: f32, h: f32) {
+    let [x, y, width, height] = intro_panel(w, h);
+    add(
+        [x + width - 28., y + 5., 22., 22.],
+        "X",
+        true,
+        Action::MultiplayerIntroClose,
+    );
+    add(
+        [x + width / 2. - 72., y + height - 34., 144., 26.],
+        "Set Username",
+        true,
+        Action::MultiplayerIntroSetUsername,
     );
 }
 
@@ -1391,6 +1415,8 @@ fn world_list_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
     add_action(add, "Create New World", true, Action::CreateWorld);
     add_action(add, "Rename", chosen, Action::RenameWorld);
     add_action(add, "Delete", chosen, Action::DeleteWorld);
+    add_action(add, "Import World...", true, Action::ImportWorld);
+    add_action(add, "Export World...", chosen, Action::ExportWorld);
     add(
         [x + 4., y + height - 26., width - 8., 22.],
         "Cancel",

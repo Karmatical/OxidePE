@@ -545,6 +545,11 @@ fn run(
         restart_world: None,
         worlds: Vec::new(),
         world_import: None,
+        world_export: None,
+        world_export_temp: None,
+        world_export_name: None,
+        world_import_picker: false,
+        pack_picker_open: false,
         last_pack_scan: Instant::now(),
         base_atlas,
         statistics,
@@ -707,6 +712,15 @@ struct App {
     restart_world: Option<singleplayer::World>,
     worlds: Vec<singleplayer::World>,
     world_import: Option<std::sync::mpsc::Receiver<Result<Option<singleplayer::World>>>>,
+    /// Background world ZIP export; the result is the ZIP path (internal temp on Android).
+    world_export: Option<std::sync::mpsc::Receiver<Result<PathBuf>>>,
+    /// Android: the built ZIP waiting for the user to pick a save location.
+    world_export_temp: Option<PathBuf>,
+    world_export_name: Option<String>,
+    /// Android: the SAF world-import picker is open.
+    world_import_picker: bool,
+    /// Android: the SAF texture-pack picker is open (pause background exit).
+    pack_picker_open: bool,
     last_pack_scan: Instant,
     base_atlas: Atlas,
     statistics: statistics::Statistics,

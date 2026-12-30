@@ -421,7 +421,9 @@ impl Renderer {
                         origin: wgpu::Origin3d {
                             x: tile % 16 * tile_size,
                             y: tile / 16 * tile_size,
-                            z: 2,
+                            // UiAssets::layers[2] is items.png; ui_texture has one
+                            // unused leading layer (z=0), so it sits at z = 1 + 2.
+                            z: 3,
                         },
                         aspect: wgpu::TextureAspect::All,
                     },

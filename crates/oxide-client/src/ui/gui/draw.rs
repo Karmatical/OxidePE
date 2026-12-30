@@ -243,6 +243,7 @@ impl Gui {
             Screen::Main
                 | Screen::LoginSettings
                 | Screen::Multiplayer
+                | Screen::MultiplayerIntro
                 | Screen::DirectConnect
                 | Screen::EditServer
                 | Screen::DeleteServer
@@ -331,6 +332,7 @@ impl Gui {
             Screen::Main => self.draw_main_menu(b, w, h),
             Screen::Credits => self.draw_credits(b, w),
             Screen::Multiplayer => self.draw_server_list(b, w, h),
+            Screen::MultiplayerIntro => self.draw_multiplayer_intro(b, w, h),
             Screen::SaveLogin => self.draw_save_login(b, w),
             Screen::LoginSettings => self.draw_login_settings(b, w, h),
             Screen::DeleteServer => self.draw_delete_server(b, w),
@@ -516,6 +518,34 @@ impl Gui {
         b.center("Rei's Minimap by ReiFNSK", x, 168., [1.; 3]);
         b.center("Minecraft Beta 1.7.3 by Mojang", x, 179., [1.; 3]);
         b.center("Music by C418", x, 190., [1.; 3]);
+    }
+
+    /// First-run multiplayer welcome: explains offline usernames before the
+    /// server list, without shoving the keyboard in the player's face.
+    fn draw_multiplayer_intro(&self, b: &mut Builder<'_>, w: f32, h: f32) {
+        let [x, y, width, height] = layout::intro_panel(w, h);
+        b.solid([x - 1., y - 1., width + 2., height + 2.], [0.55; 3]);
+        b.solid([x, y, width, height], [0.09, 0.11, 0.15]);
+        let center = x + width / 2.;
+        b.center("Play Multiplayer", center, y + 8., [1., 1., 160. / 255.]);
+        for (row, line) in [
+            "Multiplayer uses offline accounts.",
+            "Pick a unique username so other players",
+            "know you. You can change it later in",
+            "Multiplayer Settings.",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let line = fit(line, b, width - 20.);
+            b.text(&line, x + 10., y + 26. + row as f32 * 10., [0.88; 3]);
+        }
+        b.center(
+            &format!("Current username: {}", self.options.username),
+            center,
+            y + 76.,
+            [0.65; 3],
+        );
     }
 
     fn draw_server_list(&self, b: &mut Builder<'_>, w: f32, h: f32) {
@@ -1187,6 +1217,8 @@ impl Gui {
         crate::menus::worlds(b, &l, self.list.scrolled, &self.world_rows, self.selected);
         if !self.settings_error.is_empty() {
             b.center(&self.settings_error, w / 2., h - 64., [1., 0.4, 0.4]);
+        } else if !self.world_notice.is_empty() {
+            b.center(&self.world_notice, w / 2., h - 64., [0.55, 1., 0.55]);
         }
         let _ = pw;
     }

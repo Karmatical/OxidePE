@@ -27,15 +27,39 @@ pub fn init(app: &winit::platform::android::activity::AndroidApp) {
             *guard = Some(path);
         }
     }
-    if let Some(path) = external_user_data_path() {
-        // First run with shared storage: carry the old internal data over.
+    // R12: keep saves, options and packs in the app's external files folder
+    // (Android/data/com.oxide.client/files), which needs no runtime storage
+    // permission on API 19+ and is reachable through a file manager or USB.
+    let external = app.external_data_path().filter(|path| writable_folder(path));
+    let chosen = external.or_else(external_user_data_path);
+    if let Some(path) = chosen {
+        // R11 migration: carry data from the old internal folder (modern
+        // Android) and the old shared /sdcard/OxidePE folder (older Android)
+        // into the new location. This block can be removed once R11 is old.
         if let Some(internal) = &internal {
-            copy_missing(internal, &path);
+            if internal != &path {
+                copy_missing(internal, &path);
+            }
+        }
+        if let Some(shared) = shared_storage().map(|root| root.join(USER_DATA_FOLDER)) {
+            if shared.is_dir() && shared != path {
+                copy_missing(&shared, &path);
+            }
         }
         if let Ok(mut guard) = USER_DATA_PATH.lock() {
             *guard = Some(path);
         }
     }
+}
+
+fn writable_folder(path: &Path) -> bool {
+    if std::fs::create_dir_all(path).is_err() {
+        return false;
+    }
+    let probe = path.join(".oxide-write-test");
+    let ok = std::fs::write(&probe, b"").is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ok
 }
 
 /// Returns the userdata folder in shared storage (saves, texturepacks, options.txt),
@@ -644,5 +668,99 @@ pub fn take_picked_pack() -> Option<anyhow::Result<Option<(PathBuf, String)>>> {
         return Some(Err(anyhow::anyhow!("the picked file was empty")));
     }
     // A partially written result should not be consumed; leave it for next frame.
+    None
+}
+
+
+/// Open the Storage Access Framework picker for a world ZIP.
+pub fn pick_world_import() -> anyhow::Result<()> {
+    let app = android_app().ok_or_else(|| anyhow::anyhow!("Android app is not ready"))?;
+    if let Some(dir) = internal_data_path() {
+        let _ = std::fs::remove_file(dir.join("world-import-result.txt"));
+        let _ = std::fs::remove_file(dir.join("world-import-result.txt.tmp"));
+        let _ = std::fs::remove_file(dir.join("world-import.tmp"));
+    }
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) };
+    vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+        use jni::objects::JObject;
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr() as jni::sys::jobject) };
+        env.call_method(
+            &activity,
+            jni::jni_str!("pickWorldImport"),
+            jni::jni_sig!("()V"),
+            &[],
+        )?;
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// Poll for the world-import picker result, same contract as `take_picked_pack`.
+pub fn take_picked_world_import() -> Option<anyhow::Result<Option<(PathBuf, String)>>> {
+    let dir = internal_data_path()?;
+    let result = dir.join("world-import-result.txt");
+    let text = std::fs::read_to_string(&result).ok()?;
+    let _ = std::fs::remove_file(&result);
+    let text = text.trim_end_matches(['\r', '\n']);
+    if text == "CANCEL" {
+        return Some(Ok(None));
+    }
+    if let Some(rest) = text.strip_prefix("ERROR:") {
+        return Some(Err(anyhow::anyhow!(rest.trim().to_owned())));
+    }
+    if let Some(name) = text.strip_prefix("OK\n") {
+        let temp = dir.join("world-import.tmp");
+        if temp.is_file() {
+            return Some(Ok(Some((temp, name.trim().to_owned()))));
+        }
+        return Some(Err(anyhow::anyhow!("the picked world file was empty")));
+    }
+    None
+}
+
+/// Ask Android to save `source` to a user-chosen document (Save As picker).
+pub fn pick_world_export(source: &Path, suggested_name: &str) -> anyhow::Result<()> {
+    let app = android_app().ok_or_else(|| anyhow::anyhow!("Android app is not ready"))?;
+    if let Some(dir) = internal_data_path() {
+        let _ = std::fs::remove_file(dir.join("world-export-result.txt"));
+        let _ = std::fs::remove_file(dir.join("world-export-result.txt.tmp"));
+    }
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) };
+    vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+        use jni::objects::JObject;
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr() as jni::sys::jobject) };
+        let source = env.new_string(source.to_string_lossy())?;
+        let name = env.new_string(suggested_name)?;
+        env.call_method(
+            &activity,
+            jni::jni_str!("exportWorld"),
+            jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
+            &[
+                jni::objects::JValue::Object(&source),
+                jni::objects::JValue::Object(&name),
+            ],
+        )?;
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// Poll for the export picker's result. `None` while the picker is still open;
+/// `Some(Ok(true))` saved, `Some(Ok(false))` cancelled, `Some(Err)` failed.
+pub fn take_world_export_result() -> Option<anyhow::Result<bool>> {
+    let dir = internal_data_path()?;
+    let result = dir.join("world-export-result.txt");
+    let text = std::fs::read_to_string(&result).ok()?;
+    let _ = std::fs::remove_file(&result);
+    let text = text.trim_end_matches(['\r', '\n']);
+    if text == "CANCEL" {
+        return Some(Ok(false));
+    }
+    if let Some(rest) = text.strip_prefix("ERROR:") {
+        return Some(Err(anyhow::anyhow!(rest.trim().to_owned())));
+    }
+    if text == "OK" {
+        return Some(Ok(true));
+    }
     None
 }

@@ -2389,3 +2389,32 @@ fn touch_walk_zone_view_and_option_rows() {
     assert_eq!(gui.options.touch_walk_width, 40);
     assert_eq!(gui.options.touch_walk_height, 50);
 }
+#[test]
+fn multiplayer_intro_offers_username_and_close() {
+    let mut gui = Gui::new(true);
+    gui.screen = Screen::MultiplayerIntro;
+    let entries = buttons(&gui, 320., 240.);
+    assert!(entries.iter().any(|b| b.action == Action::MultiplayerIntroClose));
+    assert!(entries.iter().any(|b| b.action == Action::MultiplayerIntroSetUsername));
+    let close = entries
+        .iter()
+        .find(|b| b.action == Action::MultiplayerIntroClose)
+        .unwrap()
+        .rect;
+    assert_eq!(
+        gui.click([close[0] + 2., close[1] + 2.], (320, 240)),
+        Some(Action::MultiplayerIntroClose)
+    );
+    gui.screen = Screen::MultiplayerIntro;
+    gui.edit_username();
+    assert_eq!(gui.username_return, Screen::MultiplayerIntro);
+    assert_eq!(gui.screen, Screen::Username);
+    gui.input = "NewPlayer".into();
+    gui.finish_username(true);
+    assert_eq!(gui.screen, Screen::Multiplayer);
+    assert_eq!(gui.options.username, "NewPlayer");
+    gui.screen = Screen::MultiplayerIntro;
+    gui.edit_username();
+    gui.finish_username(false);
+    assert_eq!(gui.screen, Screen::MultiplayerIntro);
+}

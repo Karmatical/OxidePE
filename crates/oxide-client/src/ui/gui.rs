@@ -33,6 +33,8 @@ pub enum Screen {
     Main,
     Credits,
     Multiplayer,
+    /// First-run username explanation dialog shown before the server list.
+    MultiplayerIntro,
     DirectConnect,
     EditServer,
     DeleteServer,
@@ -143,6 +145,9 @@ pub enum Action {
     CreditsDone,
     OpenCredit(&'static str),
     Multiplayer,
+    /// First-run welcome dialog: X / close, or open the username editor.
+    MultiplayerIntroClose,
+    MultiplayerIntroSetUsername,
     ServerSelect(usize),
     ServerDetails(usize),
     ServerJoin,
@@ -229,6 +234,7 @@ pub enum Action {
     UseLegacyPack,
     Singleplayer,
     ImportWorld,
+    ExportWorld,
     CreateWorld,
     CreateConfirm,
     DeleteWorld,
@@ -387,6 +393,8 @@ pub struct Gui {
     pub world_seed: String,
     /// GuiSelectWorld's list and its scrolling.
     pub importing_world: bool,
+    /// Non-error status for the world list (export saved / picker cancelled).
+    pub world_notice: String,
     pub world_rows: Vec<crate::menus::WorldRow>,
     pub list: crate::menus::Slots,
     pub stats: crate::menus::Stats,
@@ -540,7 +548,13 @@ impl Gui {
         }
         self.input.clear();
         self.username_notice.clear();
-        if self.username_return == Screen::Multiplayer {
+        if self.username_return == Screen::MultiplayerIntro {
+            self.screen = if save {
+                Screen::Multiplayer
+            } else {
+                Screen::MultiplayerIntro
+            };
+        } else if self.username_return == Screen::Multiplayer {
             self.screen = Screen::Multiplayer;
         } else {
             self.screen = Screen::Options;
@@ -637,6 +651,7 @@ impl Gui {
             world_name: "New World".into(),
             world_seed: String::new(),
             importing_world: false,
+            world_notice: String::new(),
             world_rows: Vec::new(),
             list: Default::default(),
             stats: Default::default(),
