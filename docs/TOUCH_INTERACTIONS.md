@@ -1,9 +1,9 @@
 # Touch Mode: Tap to Interact — interaction manifest
 
-This document maps every Beta 1.7.3 world interaction to the optional **Touch
-Mode: Tap to Interact** controls added to the Android/web touch client.
-**Crosshair** remains the default; nothing here changes the classic controls
-until the toggle is enabled.
+This document maps every Beta 1.7.3 world interaction to the **Touch Mode: Tap
+to Interact** controls added to the Android/web touch client. Tap to Interact
+is the default from r11 onward; **Crosshair** remains selectable and keeps the
+classic Mine/Use buttons and centre pick.
 
 All commands sent are the ordinary Beta 1.7.3 packets used by a mouse and the
 classic Mine/Use buttons (`Use`, `Dig`, `UseEntity`). No server plugin or

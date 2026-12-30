@@ -1189,12 +1189,13 @@ fn touch_mode_setting_switches_controls() {
         .into_iter()
         .find(|b| b.action == Action::Change(Setting::TouchMode))
         .expect("Touch tab has the Touch Mode switch");
-    assert_eq!(row.label, "Touch Mode: Crosshair");
-    gui.options.change(Setting::TouchMode);
+    assert_eq!(row.label, "Touch Mode: Tap to Interact");
     assert_eq!(gui.options.touch_mode, crate::settings::TouchMode::Tap);
-    assert_eq!(gui.options.label(Setting::TouchMode), "Touch Mode: Tap to Interact");
     gui.options.change(Setting::TouchMode);
     assert_eq!(gui.options.touch_mode, crate::settings::TouchMode::Crosshair);
+    assert_eq!(gui.options.label(Setting::TouchMode), "Touch Mode: Crosshair");
+    gui.options.change(Setting::TouchMode);
+    assert_eq!(gui.options.touch_mode, crate::settings::TouchMode::Tap);
 }
 #[test]
 fn settings_menus_fit() {
@@ -2170,6 +2171,9 @@ fn options_panel_pages() {
 #[test]
 fn touch_layout_editor_moves_its_controls() {
     let mut gui = Gui::new(true);
+    // Tap to Interact is the default from r11; the editor geometry test uses
+    // Crosshair so the Mine/Use controls (hidden in Tap) are selectable too.
+    gui.options.touch_mode = crate::settings::TouchMode::Crosshair;
     gui.screen = Screen::TouchLayout;
     let size = (320, 240);
     let rects = super::layout::editor_rects((320., 240.), &gui.options.touch_offsets());

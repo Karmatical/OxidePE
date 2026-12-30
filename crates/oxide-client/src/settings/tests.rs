@@ -597,24 +597,24 @@ fn touch_interaction_settings_round_trip() -> Result<()> {
         std::process::id()
     ));
     let mut options = Settings::default();
-    assert_eq!(options.touch_mode, TouchMode::Crosshair);
-    assert_eq!(options.label(Setting::TouchMode), "Touch Mode: Crosshair");
-    assert!(options.auto_jump);
-    assert_eq!(options.touch_hotbar_lift, 24);
-    assert_eq!(options.touch_hotbar_size, 100);
-    options.change(Setting::TouchMode);
     assert_eq!(options.touch_mode, TouchMode::Tap);
     assert_eq!(
         options.label(Setting::TouchMode),
         "Touch Mode: Tap to Interact"
     );
+    assert!(options.auto_jump);
+    assert_eq!(options.touch_hotbar_lift, 24);
+    assert_eq!(options.touch_hotbar_size, 100);
+    options.change(Setting::TouchMode);
+    assert_eq!(options.touch_mode, TouchMode::Crosshair);
+    assert_eq!(options.label(Setting::TouchMode), "Touch Mode: Crosshair");
     options.change(Setting::AutoJump);
     options.change(Setting::TouchHotbarLift);
     options.change(Setting::TouchHotbarSize);
     options.save(&path)?;
     let loaded = Settings::load(&path);
     assert_eq!(loaded, options);
-    assert_eq!(loaded.touch_mode, TouchMode::Tap);
+    assert_eq!(loaded.touch_mode, TouchMode::Crosshair);
     assert!(!loaded.auto_jump);
     assert_eq!(loaded.touch_hotbar_lift, 48);
     assert_eq!(loaded.touch_hotbar_size, 125);

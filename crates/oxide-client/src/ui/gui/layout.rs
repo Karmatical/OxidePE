@@ -188,7 +188,7 @@ fn credits_buttons(add: &mut Add<'_>, w: f32, h: f32) {
             "https://github.com/AlphaPlace-Official",
         ),
         (
-            "Oxide Legacy Android Port by Karmatical",
+            "OxidePE Android Port by Karmatical & Leozero",
             "https://github.com/Karmatical/OxidePE",
         ),
     ]

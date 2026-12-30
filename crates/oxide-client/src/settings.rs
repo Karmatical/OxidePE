@@ -526,14 +526,15 @@ impl F3Mode {
 }
 /// How the touch Shift button for quick-transfer clicks behaves: held with
 /// another finger (the default) or tapped on and off.
-/// How touch taps interact with the world. Crosshair keeps the classic
-/// on-screen Mine/Use buttons and centre pick; Tap to Interact removes those
-/// buttons, picks the block or mob under the finger and uses Bedrock's
-/// tap-to-use / hold-to-break rhythm.
+/// How touch taps interact with the world. Tap to Interact is the default
+/// from r11 onward: it removes the on-screen Mine/Use buttons, picks the block
+/// or mob under the finger and uses Bedrock's tap-to-use / hold-to-break
+/// rhythm. Crosshair remains selectable and keeps the classic buttons and
+/// centre pick.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TouchMode {
-    #[default]
     Crosshair,
+    #[default]
     Tap,
 }
 impl TouchMode {
@@ -831,7 +832,7 @@ impl Default for Settings {
             f3_overlay: F3Mode::Off,
             touch_shift: ShiftMode::Hold,
             auto_jump: true,
-            touch_mode: TouchMode::Crosshair,
+            touch_mode: TouchMode::Tap,
             touch_walk_width: TOUCH_WALK_WIDTH_DEFAULT,
             touch_walk_height: TOUCH_WALK_HEIGHT_DEFAULT,
             touch_hotbar_lift: 24,

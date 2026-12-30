@@ -4,7 +4,8 @@
 //! finger is the mouse. The controls appear with the first touch and go when the mouse is
 //! used, so a desktop browser keeps the mouse and keyboard.
 //!
-//! Touch Mode: Tap to Interact is the optional Pocket Edition style alternative. It hides
+//! Touch Mode: Tap to Interact is the default Pocket Edition style from r11
+//! onward; Crosshair remains selectable as the classic alternative. It hides
 //! the crosshair and Mine/Use buttons (Jump, Sneak, Drop and the menu buttons stay put): the
 //! finger picks the world point it touches. A tap places/uses a block (or uses an item in
 //! air, or a mob/vehicle with the item that interacts with it), a tap on a mob attacks it,
