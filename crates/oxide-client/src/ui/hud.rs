@@ -432,26 +432,36 @@ impl Hud {
         if self.show_debug {
             self.debug.build(&mut b, size, (w, h));
         } else {
-            // Minimal modes keep FPS and coordinates on fixed lines: the
-            // coordinates never shift when the FPS number gains digits.
+            // Minimal modes put FPS and coordinates on one line. Coordinates
+            // start at a fixed column wide enough for a five-digit FPS plus a
+            // gap, so ordinary FPS changes never move them; only an FPS wider
+            // than that slot pushes them right (never overlapping or clipping).
+            let mut fps_width = 0.;
             if self.fps_only {
                 let fps = fit(
                     &format!("{} fps", (self.fps + 0.5).floor() as i32),
                     &b,
                     w - 4.,
                 );
+                fps_width = b.width(&fps);
                 b.text(&fps, 2., 2., [1.; 3]);
             }
             if self.show_coordinates {
+                const FIXED_COORDS_X: f32 = 64.;
+                let x = if self.fps_only {
+                    (2. + fps_width + 6.).max(FIXED_COORDS_X)
+                } else {
+                    2.
+                };
                 let coords = fit(
                     &format!(
                         "{}, {}, {}",
                         self.coordinates[0], self.coordinates[1], self.coordinates[2]
                     ),
                     &b,
-                    w - 4.,
+                    (w - x - 2.).max(1.),
                 );
-                b.text(&coords, 2., if self.fps_only { 12. } else { 2. }, [1.; 3]);
+                b.text(&coords, x, 2., [1.; 3]);
             }
         }
         // GuiIngame.renderGameOverlay: the record's name over the hotbar, fading out over its
