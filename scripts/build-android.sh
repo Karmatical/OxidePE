@@ -102,7 +102,7 @@ package_apk() {
         -d "$dexdir/classes" \
         "$project_root/scripts/android/java/com/oxide/client/OxideActivity.java"
     "$build_tools/d8" --min-api 19 --lib "$platform/android.jar" \
-        --output "$dexdir" "$dexdir/classes/com/oxide/client/OxideActivity.class"
+        --output "$dexdir" "$dexdir"/classes/com/oxide/client/*.class
     cp "$dexdir/classes.dex" "$stage/classes.dex"
     "$build_tools/aapt" package -f -M "$project_root/scripts/android/AndroidManifest.xml" \
         -S "$project_root/scripts/android/res" \
