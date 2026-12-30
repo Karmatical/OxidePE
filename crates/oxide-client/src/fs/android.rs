@@ -575,6 +575,27 @@ pub fn hide_soft_input() {
 }
 
 
+/// Finish the native Activity from the background-exit path. Without this the
+/// stopped task stays in recents after `event_loop.exit()` has ended the native
+/// thread; reopening it resumes a dead NativeActivity and the app closes once
+/// before the next launch works. `OxideActivity.quit` calls finishAndRemoveTask
+/// (API 21+) or finish (API 19) on the UI thread.
+pub fn finish_activity() {
+    let Some(app) = android_app() else { return; };
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) };
+    let _ = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+        use jni::objects::JObject;
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr() as jni::sys::jobject) };
+        env.call_method(
+            &activity,
+            jni::jni_str!("quit"),
+            jni::jni_sig!("()V"),
+            &[],
+        )?;
+        Ok(())
+    });
+}
+
 /// Open Android's Storage Access Framework file picker for a texture pack.
 /// `OxideActivity.pickPack` does the UI-thread work and copies the chosen
 /// stream to `files/pack-import.tmp`; the result arrives through

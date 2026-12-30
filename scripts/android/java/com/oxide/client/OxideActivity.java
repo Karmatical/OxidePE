@@ -16,6 +16,21 @@ public class OxideActivity extends NativeActivity {
     private static final String RESULT = "pack-pick-result.txt";
     private static final String TEMP = "pack-import.tmp";
 
+    /** Called over JNI when the Rust side leaves the activity after backgrounding.
+     * Finishing (and removing) the task avoids leaving a dead NativeActivity in
+     * recents whose native loop has already returned. */
+    public void quit() {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                if (android.os.Build.VERSION.SDK_INT >= 21) {
+                    finishAndRemoveTask();
+                } else {
+                    finish();
+                }
+            }
+        });
+    }
+
     /** Called over JNI from the Rust worker when the player taps Import Pack. */
     public void pickPack() {
         runOnUiThread(new Runnable() {

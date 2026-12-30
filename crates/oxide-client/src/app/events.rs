@@ -263,6 +263,7 @@ impl ApplicationHandler for App {
         if let Some(since) = self.background_at {
             if self.background_exit {
                 if self.saving.is_none() {
+                    crate::fs::android::finish_activity();
                     event_loop.exit();
                     return;
                 }
@@ -278,6 +279,7 @@ impl ApplicationHandler for App {
                     self.leave_game(gui::Screen::Main);
                 }
                 if self.saving.is_none() {
+                    crate::fs::android::finish_activity();
                     event_loop.exit();
                     return;
                 }
@@ -302,6 +304,7 @@ impl ApplicationHandler for App {
             }
             #[cfg(target_os = "android")]
             if self.background_exit {
+                crate::fs::android::finish_activity();
                 event_loop.exit();
                 return;
             }

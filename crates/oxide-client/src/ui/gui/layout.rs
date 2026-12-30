@@ -149,13 +149,13 @@ pub(super) fn buttons(gui: &Gui, w: f32, h: f32) -> Vec<Button> {
 /// default layers push the logo at 24 and touchgui at 25). Sampling
 /// layer 26 would run past the array.
 pub(super) const TOUCH_GUI_LAYER: u32 = 25;
-/// `(hover_y, idle_y)` in the atlas for Join, Start and Options.
+/// `(hover_y, idle_y)` in the atlas for Multiplayer, Single-player and Options.
 pub(super) const MAIN_MENU_CELLS: [(f32, f32); 3] =
     [(176., 176.), (101., 101.), (26., 26.)];
 
 fn main_menu_buttons(add: &mut Add<'_>, w: f32, h: f32) {
     let (labels, actions) = (
-        ["Join Game", "Start Game", "Options"],
+        ["Multiplayer", "Single-player", "Options"],
         [Action::Multiplayer, Action::Singleplayer, Action::Options],
     );
     // Each cell is 74 wide by 75 tall in the atlas; the quad height is the

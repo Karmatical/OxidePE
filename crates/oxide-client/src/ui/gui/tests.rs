@@ -257,7 +257,7 @@ fn main_menu_is_three_touch_quads() {
     let entries = buttons(&gui, 320., 240.);
     assert_eq!(entries.len(), 3);
     let labels: Vec<_> = entries.iter().map(|b| b.label.as_str()).collect();
-    assert_eq!(labels, ["Join Game", "Start Game", "Options"]);
+    assert_eq!(labels, ["Multiplayer", "Single-player", "Options"]);
     let actions: Vec<_> = entries.iter().map(|b| b.action).collect();
     assert_eq!(
         actions,
