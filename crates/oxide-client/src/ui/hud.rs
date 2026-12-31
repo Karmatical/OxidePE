@@ -621,6 +621,95 @@ pub fn gui_size(size: (u32, u32)) -> (f32, (f32, f32)) {
         ),
     )
 }
+/// Bedrock's touch circle, in GUI pixels (the unit the HUD and hotbar use).
+///
+/// Measured from a 2800x1260 Bedrock screenshot at GUI scale 6: the outer
+/// ring is 280 px across (46 2/3 GUI px, 2 1/3 hotbar slot widths), the line
+/// is about 7 px wide (1.2 GUI px), and the ring is a pale white-lavender
+/// (about 82% opaque). The default follows the GUI scale, so the circle
+/// stays in the same proportion to the hotbar on phones, tablets and every
+/// other screen size; the size setting scales this by 50..200%.
+pub const TOUCH_CIRCLE_DIAMETER_GUI: f32 = 140.0 / 3.0;
+const TOUCH_CIRCLE_LINE_GUI: f32 = 1.2;
+const TOUCH_CIRCLE_SEGMENTS: usize = 64;
+const TOUCH_CIRCLE_RING_ALPHA: f32 = 210.0 / 255.0;
+const TOUCH_CIRCLE_FILL_ALPHA: f32 = 90.0 / 255.0;
+const TOUCH_CIRCLE_COLOR: [f32; 3] = [0.94, 0.94, 1.0];
+
+pub fn touch_circle_diameter(size_percent: u8) -> f32 {
+    let percent = size_percent.clamp(
+        crate::settings::TOUCH_CIRCLE_SIZE_MIN,
+        crate::settings::TOUCH_CIRCLE_SIZE_MAX,
+    );
+    TOUCH_CIRCLE_DIAMETER_GUI * f32::from(percent) / 100.
+}
+
+/// Draw the Bedrock-style touch circle at `center` in GUI pixels.
+///
+/// `diameter` is the outer diameter in GUI pixels, `fill` is mining progress
+/// (0..1, drawn as a translucent disc growing from the centre), and `opacity`
+/// multiplies both alphas (0..1). Non-finite or out-of-range inputs are
+/// clamped or ignored rather than producing invalid mesh vertices.
+pub fn touch_circle(
+    b: &mut Builder<'_>,
+    center: [f32; 2],
+    diameter: f32,
+    fill: f32,
+    opacity: f32,
+) {
+    if !center[0].is_finite()
+        || !center[1].is_finite()
+        || !diameter.is_finite()
+        || !opacity.is_finite()
+        || diameter <= 0.
+        || opacity <= 0.
+    {
+        return;
+    }
+    let diameter = diameter.clamp(2., 400.);
+    let opacity = opacity.clamp(0., 1.);
+    let fill = if fill.is_finite() {
+        fill.clamp(0., 1.)
+    } else {
+        0.
+    };
+    let outer = diameter / 2.;
+    let inner = (outer - TOUCH_CIRCLE_LINE_GUI).max(0.);
+    let at = |i: usize, radius: f32| {
+        let angle = i as f32 / TOUCH_CIRCLE_SEGMENTS as f32 * std::f32::consts::TAU;
+        [
+            center[0] + angle.cos() * radius,
+            center[1] + angle.sin() * radius,
+        ]
+    };
+    if fill > 0. && inner > 0. {
+        let radius = inner * fill;
+        for i in 0..TOUCH_CIRCLE_SEGMENTS {
+            // One centre-anchored wedge; the duplicated centre keeps the
+            // existing quad helper and leaves one degenerate triangle.
+            b.alpha_corners(
+                [center, center, at(i + 1, radius), at(i, radius)],
+                TOUCH_CIRCLE_COLOR,
+                TOUCH_CIRCLE_FILL_ALPHA * opacity,
+            );
+        }
+    }
+    if inner > 0. {
+        for i in 0..TOUCH_CIRCLE_SEGMENTS {
+            b.alpha_corners(
+                [
+                    at(i, outer),
+                    at(i + 1, outer),
+                    at(i + 1, inner),
+                    at(i, inner),
+                ],
+                TOUCH_CIRCLE_COLOR,
+                TOUCH_CIRCLE_RING_ALPHA * opacity,
+            );
+        }
+    }
+}
+
 /// java.awt.Color.HSBtoRGB.
 fn hsb(hue: f32, saturation: f32, brightness: f32) -> [f32; 3] {
     let h = (hue - hue.floor()) * 6.;

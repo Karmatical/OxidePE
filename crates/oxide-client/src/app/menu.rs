@@ -565,7 +565,7 @@ impl App {
             // GuiOptions.actionPerformed: these buttons save the current options.
             let save_from_options = matches!(
                 self.gui.screen,
-                Screen::Options | Screen::Performance | Screen::TouchLayout
+                Screen::Options | Screen::Performance | Screen::TouchLayout | Screen::TouchCircle
             ) && matches!(
                 action,
                 Action::VideoSettings | Action::Controls | Action::SettingsDone | Action::TouchLayoutDone
@@ -698,6 +698,16 @@ impl App {
                 })?;
                 self.gui.appearance_cache_busy = true;
                 self.gui.appearance_cache_notice = "Clearing skin/cloak cache...".into();
+            }
+            Action::TouchCircleSettings => {
+                self.gui.screen = Screen::TouchCircle;
+            }
+            Action::TouchCircleReset => {
+                self.gui.options.touch_circle_size =
+                    settings::TOUCH_CIRCLE_SIZE_DEFAULT;
+                self.gui.options.touch_circle_opacity =
+                    settings::TOUCH_CIRCLE_OPACITY_DEFAULT;
+                self.persist_options();
             }
             Action::OptionsPage(forward) => {
                 let h = self
@@ -1461,7 +1471,7 @@ impl App {
         }
         match key {
             KeyCode::Escape => match self.gui.screen {
-                Screen::Performance | Screen::TouchLayout => {
+                Screen::Performance | Screen::TouchLayout | Screen::TouchCircle => {
                     self.menu_action(Action::SettingsDone, event_loop)
                 }
                 Screen::MultiplayerSettings => self.menu_action(Action::SettingsDone, event_loop),

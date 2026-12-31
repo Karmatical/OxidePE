@@ -106,6 +106,9 @@ pub(crate) struct Controls {
     /// The finger currently owning a Tap to Interact gesture.
     interact: Option<u64>,
     fingers: HashMap<u64, Finger>,
+    /// Last world-touch point, remembered briefly after release so the touch
+    /// circle fades out instead of vanishing on the frame the finger lifts.
+    marker: Option<([f32; 2], web_time::Instant)>,
 }
 
 /// Where the controls are, in physical pixels. `unit` is one CSS pixel.
@@ -582,6 +585,7 @@ impl App {
     }
 
     fn touch_start(&mut self, id: u64, at: [f32; 2], event_loop: &ActiveEventLoop) {
+        self.touch.marker = None;
         let layout = self.touch_layout();
         if !self.item_browser_active() {
             self.touch.shift_toggled = false;
@@ -843,6 +847,7 @@ impl App {
                 target,
                 action,
                 holding,
+                at,
                 ..
             }) => {
                 // `left_released` re-reads the touch target while aborting a
@@ -864,6 +869,10 @@ impl App {
                 }
                 self.touch.interact = None;
                 self.touch_target = None;
+                self.touch.marker = Some((at, web_time::Instant::now()));
+            }
+            Some(Finger::Look { last }) => {
+                self.touch.marker = Some((last, web_time::Instant::now()));
             }
             Some(Finger::Pointer { .. }) => {
                 self.left_released();
@@ -1005,6 +1014,7 @@ impl App {
     pub(super) fn touch_reset(&mut self) {
         self.touch.fingers.clear();
         self.touch.interact = None;
+        self.touch.marker = None;
         self.touch_target = None;
         self.keys.clear();
         self.attacking = false;
@@ -1103,6 +1113,46 @@ impl App {
         }
         let layout = self.touch_layout();
         let scale = b.scale;
+        // Bedrock's touch circle: at the finger touching the world, with the
+        // mining fill growing inside it; a short fade after release. Drawn
+        // before the touch buttons so controls stay readable over it.
+        if self.touch_in_game() && self.gui.options.touch_circle {
+            let active = self.touch.fingers.values().find_map(|f| match f {
+                Finger::Interact { at, .. } => Some((*at, true)),
+                _ => None,
+            });
+            let active = active.or_else(|| {
+                self.touch.fingers.values().find_map(|f| match f {
+                    Finger::Look { last } => Some((*last, false)),
+                    _ => None,
+                })
+            });
+            const MARKER_FADE: f32 = 0.18;
+            let (point, fill, fade) = if let Some((point, interact)) = active {
+                let progress = if interact {
+                    self.interaction.break_progress()
+                } else {
+                    0.
+                };
+                (Some(point), progress, 1.)
+            } else if let Some((point, since)) = self.touch.marker {
+                let age = since.elapsed().as_secs_f32();
+                let fade = (1. - age / MARKER_FADE).clamp(0., 1.);
+                (Some(point), 0., fade)
+            } else {
+                (None, 0., 0.)
+            };
+            if let Some(point) = point {
+                let opacity = f32::from(self.gui.options.touch_circle_opacity) / 100. * fade;
+                hud::touch_circle(
+                    &mut b,
+                    [point[0] / scale, point[1] / scale],
+                    hud::touch_circle_diameter(self.gui.options.touch_circle_size),
+                    fill,
+                    opacity,
+                );
+            }
+        }
         let gui = |rect: [f32; 4]| rect.map(|v| (v / scale).round());
         let held = |button| {
             self.touch

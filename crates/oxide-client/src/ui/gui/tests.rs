@@ -2418,3 +2418,171 @@ fn multiplayer_intro_offers_username_and_close() {
     gui.finish_username(false);
     assert_eq!(gui.screen, Screen::MultiplayerIntro);
 }
+
+#[test]
+fn touch_circle_row_has_toggle_and_wrench_on_a_later_page() {
+    use super::*;
+    use crate::settings::Setting;
+    let size = (320, 240);
+    let mut gui = Gui::new(true);
+    gui.screen = Screen::Options;
+    gui.options_tab = super::TOUCH_TAB;
+    gui.options_page = 0;
+    let first = buttons(&gui, 320., 240.);
+    assert!(
+        !first
+            .iter()
+            .any(|b| b.action == Action::Change(Setting::TouchCircle))
+    );
+    gui.options_page = 1;
+    let second = buttons(&gui, 320., 240.);
+    let row = second
+        .iter()
+        .find(|b| b.action == Action::Change(Setting::TouchCircle))
+        .expect("Touch Circle row");
+    assert_eq!(row.label, "Touch Circle");
+    let wrench = second
+        .iter()
+        .find(|b| b.action == Action::TouchCircleSettings)
+        .expect("wrench button");
+    assert!(wrench.rect[0] > row.rect[0] + row.rect[2]);
+    assert!(row.rect[2] < 200.);
+    let scale = gui_size(size).0;
+    let click = |gui: &mut Gui, rect: [f32; 4]| {
+        gui.click(
+            [
+                (rect[0] + rect[2] / 2.) * scale,
+                (rect[1] + rect[3] / 2.) * scale,
+            ],
+            size,
+        )
+    };
+    assert_eq!(
+        click(&mut gui, row.rect),
+        Some(Action::Change(Setting::TouchCircle))
+    );
+    assert_eq!(
+        click(&mut gui, wrench.rect),
+        Some(Action::TouchCircleSettings)
+    );
+}
+
+#[test]
+fn touch_circle_settings_screen_has_bounded_sliders_preview_and_reset() {
+    use super::*;
+    use crate::settings::Setting;
+    let size = (320, 240);
+    let scale = gui_size(size).0;
+    let mut gui = Gui::new(true);
+    gui.screen = Screen::TouchCircle;
+    let entries = buttons(&gui, 320., 240.);
+    let slider = entries
+        .iter()
+        .find(|b| b.action == Action::Change(Setting::TouchCircleSize))
+        .expect("size slider");
+    let opacity = entries
+        .iter()
+        .find(|b| b.action == Action::Change(Setting::TouchCircleOpacity))
+        .expect("opacity slider");
+    assert!(slider.label.starts_with("Circle Size: "));
+    assert!(opacity.label.starts_with("Circle Opacity: "));
+    assert!(entries.iter().any(|b| b.action == Action::TouchCircleReset));
+    assert!(entries.iter().any(|b| b.action == Action::SettingsDone));
+    // Slider hit-testing returns SetSlider and drag state; the extreme left
+    // and right map to the documented bounds.
+    let click_at = |gui: &mut Gui, y: f32, x: f32| {
+        gui.click([x * scale, y * scale], size)
+    };
+    let y = slider.rect[1] + slider.rect[3] / 2.;
+    let left = click_at(&mut gui, y, slider.rect[0] + 1.);
+    let right = click_at(&mut gui, y, slider.rect[0] + slider.rect[2] - 1.);
+    match left {
+        Some(Action::SetSlider(Setting::TouchCircleSize, v)) => assert!(v < 0.02),
+        other => panic!("unexpected left slider action: {other:?}"),
+    }
+    match right {
+        Some(Action::SetSlider(Setting::TouchCircleSize, v)) => assert!(v > 0.98),
+        other => panic!("unexpected right slider action: {other:?}"),
+    }
+    gui.options.set_slider(Setting::TouchCircleSize, 1.);
+    assert_eq!(gui.options.touch_circle_size, 200);
+    gui.options.set_slider(Setting::TouchCircleOpacity, 0.);
+    assert_eq!(gui.options.touch_circle_opacity, 25);
+    // Every preview setting renders without producing invalid geometry.
+    let (_, logical) = gui_size(size);
+    let mut b = Builder {
+        mesh: Mesh::default(),
+        scale,
+        glyph_widths: &[6; 256],
+    };
+    crate::ui::hud::touch_circle(
+        &mut b,
+        [logical.0 / 2., 80.],
+        crate::ui::hud::touch_circle_diameter(gui.options.touch_circle_size),
+        0.75,
+        f32::from(gui.options.touch_circle_opacity) / 100.,
+    );
+    assert!(b
+        .mesh
+        .vertices
+        .iter()
+        .all(|v| v.position.iter().all(|p| p.is_finite())));
+}
+
+#[test]
+fn intro_username_editor_starts_empty_and_rejects_default_name() {
+    use super::*;
+    let mut gui = Gui::new(true);
+    gui.screen = Screen::MultiplayerIntro;
+    gui.edit_username();
+    assert_eq!(gui.screen, Screen::Username);
+    assert!(gui.input.is_empty());
+    gui.input = "Player".into();
+    gui.finish_username(true);
+    assert_eq!(gui.screen, Screen::Username);
+    assert!(gui.username_notice.contains("Pick a username"));
+    gui.input = "FriendName".into();
+    gui.finish_username(true);
+    assert_eq!(gui.screen, Screen::Multiplayer);
+    assert_eq!(gui.options.username, "FriendName");
+    // Cancel from the intro editor returns to the welcome, not the server list.
+    gui.screen = Screen::MultiplayerIntro;
+    gui.edit_username();
+    gui.finish_username(false);
+    assert_eq!(gui.screen, Screen::MultiplayerIntro);
+}
+
+#[test]
+fn touch_circle_settings_screen_draws_at_every_size_and_opacity() {
+    use super::*;
+    let widths = [6; 256];
+    for (size, pct, opacity) in [
+        ((320, 240), 50, 25),
+        ((320, 240), 100, 100),
+        ((320, 240), 200, 100),
+        ((960, 540), 150, 60),
+        ((2400, 1080), 100, 80),
+    ] {
+        let mut gui = Gui::new(true);
+        gui.screen = Screen::TouchCircle;
+        gui.options.touch_circle_size = pct;
+        gui.options.touch_circle_opacity = opacity;
+        let mesh = gui.build(size, [0., 0.], &widths, None);
+        assert!(!mesh.vertices.is_empty());
+        assert!(mesh
+            .vertices
+            .iter()
+            .all(|v| v.position.iter().all(|p| p.is_finite())));
+    }
+    // The Options row with a toggle box + wrench renders on both pages too.
+    let mut gui = Gui::new(true);
+    gui.open_options();
+    gui.options_category(TOUCH_TAB);
+    gui.options_page = 1;
+    let mesh = gui.build((320, 240), [0., 0.], &widths, None);
+    assert!(mesh
+        .vertices
+        .iter()
+        .all(|v| v.position.iter().all(|p| p.is_finite())));
+    assert!(!mesh.vertices.is_empty());
+}

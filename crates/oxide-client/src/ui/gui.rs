@@ -44,6 +44,8 @@ pub enum Screen {
     Options,
     /// Dragging the floating touch controls where the player wants them.
     TouchLayout,
+    /// Touch Circle size and opacity preview/settings.
+    TouchCircle,
     VideoSettings,
     MultiplayerSettings,
     OxideSettings,
@@ -179,6 +181,10 @@ pub enum Action {
     TouchLayoutReset,
     TouchLayoutSnap,
     TouchLayoutView(LayoutView),
+    /// Open the Touch Circle preview/size screen from its Options row.
+    TouchCircleSettings,
+    /// Restore the measured Bedrock touch circle size and opacity.
+    TouchCircleReset,
     VideoSettings,
     MultiplayerSettings,
     OxideSettings,
@@ -456,6 +462,7 @@ impl Gui {
             }
             Screen::Options
             | Screen::TouchLayout
+            | Screen::TouchCircle
             | Screen::VideoSettings
             | Screen::MultiplayerSettings
             | Screen::OxideSettings
@@ -504,6 +511,7 @@ impl Gui {
                     | Screen::Performance
                     | Screen::Controls
                     | Screen::TouchLayout
+                    | Screen::TouchCircle
             )
         {
             Screen::Options
@@ -531,7 +539,13 @@ impl Gui {
     pub fn edit_username(&mut self) {
         self.username_return = self.screen;
         self.screen = Screen::Username;
-        self.input = self.options.username.clone();
+        // The first-run welcome asks for a fresh name; pre-filling "Player"
+        // made an accidental Enter/Done save the default and skip the prompt.
+        self.input = if self.username_return == Screen::MultiplayerIntro {
+            String::new()
+        } else {
+            self.options.username.clone()
+        };
         self.username_notice.clear();
         self.focus(false);
     }
@@ -542,6 +556,10 @@ impl Gui {
             let name = self.input.trim().to_owned();
             if !crate::settings::valid_username(&name) {
                 self.username_notice = "Use 1-16 letters, numbers or _".into();
+                return;
+            }
+            if self.username_return == Screen::MultiplayerIntro && name == "Player" {
+                self.username_notice = "Pick a username, or X to skip".into();
                 return;
             }
             self.options.username = name;

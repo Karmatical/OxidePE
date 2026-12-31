@@ -84,6 +84,7 @@ pub(super) fn buttons(gui: &Gui, w: f32, h: f32) -> Vec<Button> {
             options_panel_buttons(gui, &mut add, w, h);
         }
         Screen::TouchLayout => touch_layout_buttons(gui, &mut add, w, h),
+        Screen::TouchCircle => touch_circle_buttons(gui, &mut add, w, h),
         Screen::VideoSettings | Screen::MultiplayerSettings | Screen::OxideSettings => {
             settings_buttons(gui, &mut add, w, h)
         }
@@ -734,6 +735,7 @@ fn options_rows(gui: &Gui) -> Vec<(String, Action)> {
                 add_setting(&mut rows, gui, Setting::TouchHotbarSize);
                 add_setting(&mut rows, gui, Setting::TouchWalkWidth);
                 add_setting(&mut rows, gui, Setting::TouchWalkHeight);
+                add_setting(&mut rows, gui, Setting::TouchCircle);
             }
             SOUNDS_TAB => {
                 add_setting(&mut rows, gui, Setting::Music);
@@ -934,17 +936,30 @@ fn options_panel_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
     for (row, (label, action)) in rows.iter().skip(start).take(visible).enumerate() {
         let enabled = !matches!(action, Action::ClearAppearanceCache if gui.appearance_cache_busy)
 ;
-        add(
-            [
-                x + 6.,
-                y + 30. + row as f32 * OPTIONS_ROW_PITCH,
-                width - 12.,
-                OPTIONS_ROW_HEIGHT,
-            ],
-            label,
-            enabled,
-            *action,
-        );
+        let row_y = y + 30. + row as f32 * OPTIONS_ROW_PITCH;
+        if *action == Action::Change(crate::settings::Setting::TouchCircle) {
+            // A real toggle box in the row, plus a separate wrench button that
+            // opens the circle's size/opacity preview screen.
+            add(
+                [x + 6., row_y, width - 12. - 30., OPTIONS_ROW_HEIGHT],
+                label,
+                enabled,
+                *action,
+            );
+            add(
+                [x + width - 6. - 26., row_y + 2., 24., 24.],
+                "",
+                enabled,
+                Action::TouchCircleSettings,
+            );
+        } else {
+            add(
+                [x + 6., row_y, width - 12., OPTIONS_ROW_HEIGHT],
+                label,
+                enabled,
+                *action,
+            );
+        }
     }
     // The page strip across the panel's foot, a small gap under the last row:
     // `< last`, the page (shown, not a button), then `next >`.
@@ -969,6 +984,45 @@ fn options_panel_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
     );
     // The page count between them is drawn as a plain label by
     // `draw_options_frame`; `buttons` only carries presses.
+}
+
+/// Vertical origin of the Touch Circle preview/settings screen, in GUI pixels.
+pub(super) fn touch_circle_top(h: f32) -> f32 {
+    ((h - 220.) / 2.).max(8.)
+}
+
+/// Centre of the live touch circle preview on the Touch Circle screen.
+pub(super) fn touch_circle_preview(w: f32, h: f32) -> [f32; 2] {
+    [w / 2., touch_circle_top(h) + 74.]
+}
+
+fn touch_circle_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
+    use crate::settings::Setting;
+    let top = touch_circle_top(h);
+    add(
+        [w / 2. - 100., top + 136., 200., 20.],
+        &gui.options.label(Setting::TouchCircleSize),
+        true,
+        Action::Change(Setting::TouchCircleSize),
+    );
+    add(
+        [w / 2. - 100., top + 164., 200., 20.],
+        &gui.options.label(Setting::TouchCircleOpacity),
+        true,
+        Action::Change(Setting::TouchCircleOpacity),
+    );
+    add(
+        [w / 2. - 100., top + 196., 96., 20.],
+        "Default",
+        true,
+        Action::TouchCircleReset,
+    );
+    add(
+        [w / 2. + 4., top + 196., 96., 20.],
+        "Done",
+        true,
+        Action::SettingsDone,
+    );
 }
 
 fn touch_layout_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {

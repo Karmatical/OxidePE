@@ -3,7 +3,7 @@
 use super::*;
 
 /// OxidePE Android port revision shown on the title screen.
-const REVISION: &str = "13";
+const REVISION: &str = "14";
 
 
 impl Gui {
@@ -275,6 +275,7 @@ impl Gui {
                     | Screen::Username
                     | Screen::Performance
                     | Screen::TouchLayout
+                    | Screen::TouchCircle
                     | Screen::Controls
             ) && self.options_parent == Screen::Main);
         if self.options.menu_background == crate::settings::MenuBackground::Panorama && dirt {
@@ -306,6 +307,7 @@ impl Gui {
                 | Screen::Username
                 | Screen::Performance
                 | Screen::TouchLayout
+                | Screen::TouchCircle
                 | Screen::Controls
                 | Screen::Statistics
                 | Screen::Achievements
@@ -360,6 +362,7 @@ impl Gui {
             }
             Screen::Options | Screen::Performance => self.draw_options(b, w, h),
             Screen::TouchLayout => self.draw_touch_layout(b, w, h),
+            Screen::TouchCircle => self.draw_touch_circle(b, w, h),
             Screen::VideoSettings
             | Screen::MultiplayerSettings
             | Screen::OxideSettings
@@ -1014,6 +1017,30 @@ impl Gui {
         }
     }
 
+    /// Touch Circle preview and its two sliders (drawn in `draw_buttons`).
+    fn draw_touch_circle(&self, b: &mut Builder<'_>, w: f32, h: f32) {
+        let top = layout::touch_circle_top(h);
+        b.center("Touch Circle", w / 2., top, [1.; 3]);
+        let center = layout::touch_circle_preview(w, h);
+        crate::ui::hud::touch_circle(
+            b,
+            center,
+            crate::ui::hud::touch_circle_diameter(self.options.touch_circle_size),
+            0.,
+            f32::from(self.options.touch_circle_opacity) / 100.,
+        );
+        b.center(
+            &fit(
+                "Appears where you touch the world while playing",
+                b,
+                w - 16.,
+            ),
+            w / 2.,
+            top + 124.,
+            [0.75; 3],
+        );
+    }
+
     fn draw_touch_layout(&self, b: &mut Builder<'_>, w: f32, h: f32) {
         b.center("Change Layout", w / 2., 14., [1.; 3]);
         if self.layout_view == LayoutView::Zone {
@@ -1421,6 +1448,18 @@ impl Gui {
             };
             if self.screen == Screen::Main {
                 draw_main_menu_quad(b, &button, mouse);
+            } else if button.action
+                == Action::Change(crate::settings::Setting::TouchCircle)
+            {
+                draw_toggle_row(
+                    b,
+                    &button,
+                    mouse,
+                    self.options.touch_circle,
+                );
+            } else if button.action == Action::TouchCircleSettings {
+                draw_button(b, &button, mouse, None, None);
+                draw_wrench(b, button.rect, inside(mouse, button.rect));
             } else if let Action::OpenCredit(url) = button.action {
                 let [x, y, width, _] = button.rect;
                 let center = x + width / 2.;
@@ -1758,3 +1797,95 @@ fn item_option_tip(action: Action) -> Option<&'static [&'static str]> {
         _ => return None,
     })
 }
+
+/// An Options row with a real checkbox: its label sits on the left and the
+/// box on the right. Clicking anywhere on the row toggles it.
+fn draw_toggle_row(b: &mut Builder<'_>, button: &Button, mouse: [f32; 2], checked: bool) {
+    let hover = button.enabled && inside(mouse, button.rect);
+    let [x, y, bw, bh] = button.rect;
+    let sy = if !button.enabled {
+        46.
+    } else if hover {
+        86.
+    } else {
+        66.
+    };
+    draw_button_body(b, [x, y, bw, bh], sy);
+    let color = if !button.enabled {
+        [160. / 255.; 3]
+    } else if hover {
+        [1., 1., 160. / 255.]
+    } else {
+        [224. / 255.; 3]
+    };
+    let label = fit(&button.label, b, (bw - 46.).max(1.));
+    b.text(&label, x + 8., y + ((bh - 8.) / 2.).floor(), color);
+    let side = 16.;
+    let bx = x + bw - side - 6.;
+    let by = y + (bh - side) / 2.;
+    // A 1-px pale frame with a dark well inside, and a tick when enabled.
+    b.solid([bx - 1., by - 1., side + 2., side + 2.], [0.72; 3]);
+    b.solid([bx, by, side, side], [0.12; 3]);
+    if checked {
+        b.solid([bx + 2., by + 2., side - 4., side - 4.], [0.22, 0.55, 0.30]);
+        let tick = if hover { [1.; 3] } else { [0.92; 3] };
+        gui_line(b, [bx + 3.5, by + 8.], [bx + 6.5, by + 11.], 2., tick);
+        gui_line(b, [bx + 6.5, by + 11.], [bx + 12.5, by + 4.5], 2., tick);
+    }
+}
+
+/// A small open-ended wrench: the "configure this setting" button beside the
+/// Touch Circle checkbox. Tooltips are not used here, so the icon is enough.
+fn draw_wrench(b: &mut Builder<'_>, [x, y, w, _]: [f32; 4], hover: bool) {
+    let color = if hover {
+        [1., 1., 160. / 255.]
+    } else {
+        [0.82; 3]
+    };
+    let head = [x + w * 0.53, y + w * 0.48];
+    let d = [std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2];
+    let p = [d[1], -d[0]];
+    let arm = w * 0.18;
+    let reach = w * 0.17;
+    let handle = w * 0.42;
+    let at = |base: [f32; 2], axis: [f32; 2], amount: f32| {
+        [base[0] + axis[0] * amount, base[1] + axis[1] * amount]
+    };
+    // Handle from the lower-left to the head.
+    let start = at(head, d, -handle);
+    gui_line(b, start, head, w * 0.14, color);
+    // U-shaped open jaw: base across the handle axis, two prongs forward.
+    let low = at(head, p, -arm);
+    let high = at(head, p, arm);
+    gui_line(b, low, high, w * 0.14, color);
+    gui_line(b, low, at(low, d, reach), w * 0.13, color);
+    gui_line(b, high, at(high, d, reach), w * 0.13, color);
+}
+
+/// An opaque line in GUI pixels, for the wrench and checkbox tick.
+fn gui_line(
+    b: &mut Builder<'_>,
+    start: [f32; 2],
+    end: [f32; 2],
+    thickness: f32,
+    color: [f32; 3],
+) {
+    let delta = [end[0] - start[0], end[1] - start[1]];
+    let length = delta[0].hypot(delta[1]).max(1e-3);
+    let normal = [
+        -delta[1] / length * thickness * 0.5,
+        delta[0] / length * thickness * 0.5,
+    ];
+    let at = |point: [f32; 2], side: f32| {
+        [
+            point[0] + normal[0] * side,
+            point[1] + normal[1] * side,
+        ]
+    };
+    b.alpha_corners(
+        [at(start, -1.), at(start, 1.), at(end, 1.), at(end, -1.)],
+        color,
+        1.,
+    );
+}
+

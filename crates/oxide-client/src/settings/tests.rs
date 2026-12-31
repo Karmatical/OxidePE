@@ -698,3 +698,55 @@ fn touch_walk_zone_settings_are_compact_and_bounded() -> Result<()> {
     assert_eq!(options.touch_walk_height, 50);
     Ok(())
 }
+
+#[test]
+fn touch_circle_settings_default_off_and_are_bounded() -> Result<()> {
+    let path = std::env::temp_dir().join(format!(
+        "oxide-touch-circle-{}.txt",
+        std::process::id()
+    ));
+    let mut options = Settings::default();
+    assert!(!options.touch_circle);
+    assert_eq!(options.touch_circle_size, TOUCH_CIRCLE_SIZE_DEFAULT);
+    assert_eq!(options.touch_circle_opacity, TOUCH_CIRCLE_OPACITY_DEFAULT);
+    assert_eq!(options.label(Setting::TouchCircle), "Touch Circle");
+    assert_eq!(options.label(Setting::TouchCircleSize), "Circle Size: 100%");
+    assert_eq!(options.label(Setting::TouchCircleOpacity), "Circle Opacity: 100%");
+    options.change(Setting::TouchCircle);
+    assert!(options.touch_circle);
+    // Slider extremes clamp and round to whole percentages.
+    options.set_slider(Setting::TouchCircleSize, 0.);
+    assert_eq!(options.touch_circle_size, TOUCH_CIRCLE_SIZE_MIN);
+    options.set_slider(Setting::TouchCircleSize, 1.);
+    assert_eq!(options.touch_circle_size, TOUCH_CIRCLE_SIZE_MAX);
+    options.set_slider(Setting::TouchCircleSize, 0.5);
+    assert_eq!(options.touch_circle_size, 125);
+    options.set_slider(Setting::TouchCircleOpacity, 0.);
+    assert_eq!(options.touch_circle_opacity, TOUCH_CIRCLE_OPACITY_MIN);
+    options.set_slider(Setting::TouchCircleOpacity, 1.);
+    assert_eq!(options.touch_circle_opacity, TOUCH_CIRCLE_OPACITY_MAX);
+    options.set_slider(Setting::TouchCircleOpacity, 0.5);
+    assert_eq!(options.touch_circle_opacity, 63);
+    assert_eq!(
+        options.slider(Setting::TouchCircleSize),
+        Some((125. - 50.) / 150.)
+    );
+    options.save(&path)?;
+    assert_eq!(Settings::load(&path), options);
+    // Corrupt values fall back to the safe defaults without panicking.
+    std::fs::write(
+        &path,
+        "touch_circle:true\ntouch_circle_size:255\ntouch_circle_opacity:1\n",
+    )?;
+    let loaded = Settings::load(&path);
+    assert!(loaded.touch_circle);
+    assert_eq!(loaded.touch_circle_size, TOUCH_CIRCLE_SIZE_MAX);
+    assert_eq!(loaded.touch_circle_opacity, TOUCH_CIRCLE_OPACITY_MIN);
+    std::fs::write(&path, "touch_circle_size:garbage\n")?;
+    let fallback = Settings::load(&path);
+    assert!(!fallback.touch_circle);
+    assert_eq!(fallback.touch_circle_size, TOUCH_CIRCLE_SIZE_DEFAULT);
+    assert_eq!(fallback.touch_circle_opacity, TOUCH_CIRCLE_OPACITY_DEFAULT);
+    let _ = std::fs::remove_file(&path);
+    Ok(())
+}

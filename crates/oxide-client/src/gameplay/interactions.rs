@@ -80,10 +80,23 @@ impl Controller {
         }
         c.into_iter().collect()
     }
-    pub fn cracks(&self) -> Option<(BlockHit, u8)> {
-        let m = self.mining?;
+    /// Interpolated block-breaking progress (0..1), used by the touch circle's
+    /// mining fill as well as the crack overlay.
+    pub fn break_progress(&self) -> f32 {
+        let Some(m) = self.mining else {
+            return 0.;
+        };
         let partial = (self.accumulator / 0.05).clamp(0., 1.) as f32;
         let progress = m.previous_progress + (m.progress - m.previous_progress) * partial;
+        if progress.is_finite() {
+            progress.clamp(0., 1.)
+        } else {
+            0.
+        }
+    }
+    pub fn cracks(&self) -> Option<(BlockHit, u8)> {
+        let m = self.mining?;
+        let progress = self.break_progress();
         (progress > 0.).then(|| (m.hit, ((progress * 10.) as u8).min(9)))
     }
     pub fn advance(

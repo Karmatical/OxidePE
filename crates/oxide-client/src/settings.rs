@@ -18,13 +18,22 @@ pub fn offline() -> bool {
     OFFLINE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// First-run multiplayer welcome: shown once to new players still using the
-/// default offline name "Player". A small marker file remembers dismissal.
+/// First-run multiplayer welcome: shown once per install to new players still
+/// using the default offline name "Player". The marker lives in the app's
+/// private internal files on Android so an uninstall clears it with the
+/// username; the shared/external save folder may survive or be restored.
+fn multiplayer_welcome_path() -> PathBuf {
+    #[cfg(target_os = "android")]
+    if let Some(path) = crate::fs::android::internal_data_path() {
+        return path.join("multiplayer-welcome.seen");
+    }
+    root().join("multiplayer-welcome.seen")
+}
 pub fn multiplayer_intro_seen() -> bool {
-    crate::fs::is_file(&root().join("multiplayer-welcome.seen"))
+    crate::fs::is_file(&multiplayer_welcome_path())
 }
 pub fn mark_multiplayer_intro_seen() {
-    let _ = std::fs::write(root().join("multiplayer-welcome.seen"), b"1");
+    let _ = std::fs::write(multiplayer_welcome_path(), b"1");
 }
 
 pub fn root() -> PathBuf {
@@ -148,6 +157,9 @@ pub enum Setting {
     TouchWalkHeight,
     TouchHotbarLift,
     TouchHotbarSize,
+    TouchCircle,
+    TouchCircleSize,
+    TouchCircleOpacity,
     DebugPerformance,
     DisableOsmCosmetics,
     MenuLogo,
@@ -439,6 +451,15 @@ pub const TOUCH_WALK_HEIGHT_MIN: u8 = 35;
 pub const TOUCH_WALK_HEIGHT_MAX: u8 = 100;
 pub const TOUCH_WALK_WIDTH_DEFAULT: u8 = 40;
 pub const TOUCH_WALK_HEIGHT_DEFAULT: u8 = 50;
+/// Bedrock-style touch circle: 100% is the measured Bedrock size, and the
+/// setting scales it between 50% and 200%. Opacity multiplies the authentic
+/// ring alpha and is adjustable from 25% to 100%.
+pub const TOUCH_CIRCLE_SIZE_MIN: u8 = 50;
+pub const TOUCH_CIRCLE_SIZE_MAX: u8 = 200;
+pub const TOUCH_CIRCLE_SIZE_DEFAULT: u8 = 100;
+pub const TOUCH_CIRCLE_OPACITY_MIN: u8 = 25;
+pub const TOUCH_CIRCLE_OPACITY_MAX: u8 = 100;
+pub const TOUCH_CIRCLE_OPACITY_DEFAULT: u8 = 100;
 /// Bottom-left rectangle for the walk stick activation zone.
 pub fn touch_walk_rect(width: f32, height: f32, width_pct: u8, height_pct: u8) -> [f32; 4] {
     let w = f32::from(width_pct.clamp(TOUCH_WALK_WIDTH_MIN, TOUCH_WALK_WIDTH_MAX));
@@ -652,6 +673,12 @@ pub struct Settings {
     pub touch_hotbar_lift: u8,
     /// Scale of the touch hotbar hit band, in percent (75/100/125/150).
     pub touch_hotbar_size: u8,
+    /// Bedrock-style touch circle under a finger during gameplay (off by default).
+    pub touch_circle: bool,
+    /// Touch circle outer diameter, percent of the measured Bedrock default.
+    pub touch_circle_size: u8,
+    /// Touch circle opacity, percent of the authentic Bedrock alpha.
+    pub touch_circle_opacity: u8,
     pub minimap: bool,
     pub map_zoom: u8,
     pub map_corner: u8,
@@ -861,6 +888,9 @@ impl Default for Settings {
             touch_walk_height: TOUCH_WALK_HEIGHT_DEFAULT,
             touch_hotbar_lift: 24,
             touch_hotbar_size: 100,
+            touch_circle: false,
+            touch_circle_size: TOUCH_CIRCLE_SIZE_DEFAULT,
+            touch_circle_opacity: TOUCH_CIRCLE_OPACITY_DEFAULT,
             debug_performance: false,
             disable_osm_cosmetics: false,
             menu_logo: MenuLogo::Original,
@@ -961,6 +991,16 @@ impl Settings {
                 f32::from(self.touch_walk_height.saturating_sub(TOUCH_WALK_HEIGHT_MIN))
                     / f32::from(TOUCH_WALK_HEIGHT_MAX - TOUCH_WALK_HEIGHT_MIN),
             ),
+            Setting::TouchCircleSize => Some(
+                f32::from(self.touch_circle_size.clamp(TOUCH_CIRCLE_SIZE_MIN, TOUCH_CIRCLE_SIZE_MAX)
+                    .saturating_sub(TOUCH_CIRCLE_SIZE_MIN))
+                    / f32::from(TOUCH_CIRCLE_SIZE_MAX - TOUCH_CIRCLE_SIZE_MIN),
+            ),
+            Setting::TouchCircleOpacity => Some(
+                f32::from(self.touch_circle_opacity.clamp(TOUCH_CIRCLE_OPACITY_MIN, TOUCH_CIRCLE_OPACITY_MAX)
+                    .saturating_sub(TOUCH_CIRCLE_OPACITY_MIN))
+                    / f32::from(TOUCH_CIRCLE_OPACITY_MAX - TOUCH_CIRCLE_OPACITY_MIN),
+            ),
             Setting::ChatScale => Some(f32::from(self.chat_scale) / 100. - 0.5),
             Setting::ChatOpacity => Some(f32::from(self.chat_opacity) / 100.),
             Setting::ChatFocusedHeight => Some(f32::from(self.chat_focused_height - 20) / 160.),
@@ -1001,6 +1041,18 @@ impl Settings {
                 self.touch_walk_height = (u16::from(TOUCH_WALK_HEIGHT_MIN)
                     + (value * f32::from(TOUCH_WALK_HEIGHT_MAX - TOUCH_WALK_HEIGHT_MIN)).round() as u16)
                     .clamp(TOUCH_WALK_HEIGHT_MIN.into(), TOUCH_WALK_HEIGHT_MAX.into())
+                    as u8;
+            }
+            Setting::TouchCircleSize => {
+                self.touch_circle_size = (u16::from(TOUCH_CIRCLE_SIZE_MIN)
+                    + (value * f32::from(TOUCH_CIRCLE_SIZE_MAX - TOUCH_CIRCLE_SIZE_MIN)).round() as u16)
+                    .clamp(TOUCH_CIRCLE_SIZE_MIN.into(), TOUCH_CIRCLE_SIZE_MAX.into())
+                    as u8;
+            }
+            Setting::TouchCircleOpacity => {
+                self.touch_circle_opacity = (u16::from(TOUCH_CIRCLE_OPACITY_MIN)
+                    + (value * f32::from(TOUCH_CIRCLE_OPACITY_MAX - TOUCH_CIRCLE_OPACITY_MIN)).round() as u16)
+                    .clamp(TOUCH_CIRCLE_OPACITY_MIN.into(), TOUCH_CIRCLE_OPACITY_MAX.into())
                     as u8;
             }
             Setting::ChatScale => self.chat_scale = 50 + (value * 100.).round() as u8,
@@ -1195,6 +1247,9 @@ impl Settings {
                 }
             }
             TouchHotbarSize => format!("Hotbar Touch Size: {}%", self.touch_hotbar_size),
+            TouchCircle => "Touch Circle".into(),
+            TouchCircleSize => format!("Circle Size: {}%", self.touch_circle_size),
+            TouchCircleOpacity => format!("Circle Opacity: {}%", self.touch_circle_opacity),
             Pet => format!("Pet: {}", self.pet.label()),
             PetAge => format!(
                 "Pet Age: {}",
@@ -1438,6 +1493,8 @@ impl Settings {
                     _ => 75,
                 }
             }
+            TouchCircle => self.touch_circle = !self.touch_circle,
+            TouchCircleSize | TouchCircleOpacity => {}
             Pet => self.pet = self.pet.next(),
             PetAge => self.pet_kitten = !self.pet_kitten,
             DebugPerformance => self.debug_performance = !self.debug_performance,
@@ -1699,6 +1756,13 @@ impl Settings {
                 s.touch_hotbar_size = v;
             }
         }
+        boolean!(touch_circle, "touch_circle");
+        if let Some(v) = values.get("touch_circle_size").and_then(|v| v.parse::<u8>().ok()) {
+            s.touch_circle_size = v.clamp(TOUCH_CIRCLE_SIZE_MIN, TOUCH_CIRCLE_SIZE_MAX);
+        }
+        if let Some(v) = values.get("touch_circle_opacity").and_then(|v| v.parse::<u8>().ok()) {
+            s.touch_circle_opacity = v.clamp(TOUCH_CIRCLE_OPACITY_MIN, TOUCH_CIRCLE_OPACITY_MAX);
+        }
         boolean!(pet_kitten, "pet_kitten");
         if let Some(v) = values.get("pet") {
             s.pet = crate::pet::Pet::from_key(v);
@@ -1930,6 +1994,9 @@ impl Settings {
         values.insert("touch_walk_height".into(), self.touch_walk_height.to_string());
         values.insert("touch_hotbar_lift".into(), self.touch_hotbar_lift.to_string());
         values.insert("touch_hotbar_size".into(), self.touch_hotbar_size.to_string());
+        values.insert("touch_circle".into(), self.touch_circle.to_string());
+        values.insert("touch_circle_size".into(), self.touch_circle_size.to_string());
+        values.insert("touch_circle_opacity".into(), self.touch_circle_opacity.to_string());
         values.insert("pet".into(), self.pet.key().into());
         values.insert("pet_kitten".into(), self.pet_kitten.to_string());
         values.insert(
