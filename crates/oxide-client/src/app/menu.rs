@@ -5,7 +5,17 @@ use super::*;
 
 impl App {
     pub(super) fn start_world_import(&mut self, path: Option<PathBuf>) -> Result<()> {
-        if self.world_import.is_some() {
+        if self.world_import.is_some() || self.world_import_picker {
+            return Ok(());
+        }
+        #[cfg(target_os = "android")]
+        if path.is_none() {
+            self.gui.settings_error.clear();
+            self.gui.world_notice.clear();
+            crate::fs::android::pick_world_import()?;
+            self.world_import_picker = true;
+            self.gui.importing_world = true;
+            self.gui.world_notice = "Choose a world ZIP to import...".into();
             return Ok(());
         }
         let (send, receive) = std::sync::mpsc::channel();
@@ -18,8 +28,17 @@ impl App {
                         Some(path) => Some(path),
                         None => singleplayer::choose_world_folder()?,
                     };
-                    path.map(|path| singleplayer::import_world(&singleplayer::worlds_root(), &path))
-                        .transpose()
+                    let Some(path) = path else { return Ok(None) };
+                    let root = singleplayer::worlds_root();
+                    let imported = if path.is_file() {
+                        singleplayer::import_world_zip(&root, &path)
+                    } else {
+                        singleplayer::import_world(&root, &path)
+                    }?;
+                    if path.file_name().and_then(|name| name.to_str()) == Some("world-import.tmp") {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                    Ok(Some(imported))
                 })();
                 let _ = send.send(result);
                 let _ = wake.send_event(());
@@ -27,7 +46,141 @@ impl App {
         self.world_import = Some(receive);
         self.gui.importing_world = true;
         self.gui.settings_error.clear();
+        self.gui.world_notice = "Importing world...".into();
         Ok(())
+    }
+    /// Export the chosen world as a ZIP. Android builds it in internal storage and
+    /// opens the system Save-As picker; elsewhere it lands in OxidePE/exports.
+    pub(super) fn start_world_export(&mut self, world: singleplayer::World) -> Result<()> {
+        if self.world_export.is_some() || self.world_export_temp.is_some() {
+            return Ok(());
+        }
+        let name = singleplayer::export_file_name(&world);
+        let worker_name = name.clone();
+        let (send, receive) = std::sync::mpsc::channel();
+        let wake = self.wake.clone();
+        std::thread::Builder::new()
+            .name("export-world".into())
+            .spawn(move || {
+                let result = (|| -> Result<PathBuf> {
+                    let root = singleplayer::worlds_root();
+                    #[cfg(target_os = "android")]
+                    {
+                        let dir = crate::fs::android::internal_data_path()
+                            .context("Android storage is not ready")?;
+                        let destination = dir.join("world-export.tmp");
+                        let _ = std::fs::remove_file(&destination);
+                        singleplayer::export_world_zip(&root, &world, &destination)?;
+                        Ok(destination)
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        let dir = crate::settings::root().join("exports");
+                        let stem = worker_name.strip_suffix(".zip").unwrap_or(&worker_name);
+                        let mut destination = dir.join(&worker_name);
+                        let mut n = 2;
+                        while destination.exists() {
+                            destination = dir.join(format!("{stem} ({n}).zip"));
+                            n += 1;
+                        }
+                        singleplayer::export_world_zip(&root, &world, &destination)?;
+                        Ok(destination)
+                    }
+                })();
+                let _ = send.send(result);
+                let _ = wake.send_event(());
+            })?;
+        self.world_export = Some(receive);
+        self.world_export_name = Some(name);
+        self.gui.importing_world = true;
+        self.gui.settings_error.clear();
+        self.gui.world_notice = "Exporting world...".into();
+        Ok(())
+    }
+    /// Poll the background export worker and the Android SAF pickers.
+    pub(super) fn poll_world_transfer(&mut self) {
+        #[cfg(target_os = "android")]
+        if self.world_import_picker {
+            if let Some(result) = crate::fs::android::take_picked_world_import() {
+                self.world_import_picker = false;
+                match result {
+                    Ok(Some((temp, _name))) => {
+                        if let Err(error) = self.start_world_import(Some(temp)) {
+                            self.gui.importing_world = false;
+                            self.gui.settings_error = format!("Could not import world: {error:#}");
+                        }
+                    }
+                    Ok(None) => {
+                        self.gui.importing_world = false;
+                        self.gui.world_notice = "World import cancelled.".into();
+                    }
+                    Err(error) => {
+                        self.gui.importing_world = false;
+                        self.gui.settings_error = format!("Could not import world: {error:#}");
+                    }
+                }
+            }
+        }
+        let exported = self.world_export.as_ref().and_then(|receiver| {
+            match receiver.try_recv() {
+                Ok(result) => Some(result),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(_) => Some(Err(anyhow::anyhow!("World export worker stopped"))),
+            }
+        });
+        if let Some(result) = exported {
+            self.world_export = None;
+            match result {
+                Ok(path) => {
+                    #[cfg(target_os = "android")]
+                    {
+                        let name = self
+                            .world_export_name
+                            .clone()
+                            .unwrap_or_else(|| "World.zip".into());
+                        match crate::fs::android::pick_world_export(&path, &name) {
+                            Ok(()) => {
+                                self.world_export_temp = Some(path);
+                                self.gui.world_notice =
+                                    "Choose where to save the world ZIP...".into();
+                            }
+                            Err(error) => {
+                                let _ = std::fs::remove_file(&path);
+                                self.gui.importing_world = false;
+                                self.gui.settings_error =
+                                    format!("Could not export world: {error:#}");
+                            }
+                        }
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        self.gui.importing_world = false;
+                        self.gui.world_notice = format!("Exported to {}", path.display());
+                    }
+                }
+                Err(error) => {
+                    self.gui.importing_world = false;
+                    self.gui.settings_error = format!("Could not export world: {error:#}");
+                }
+            }
+        }
+        #[cfg(target_os = "android")]
+        if self.world_export_temp.is_some() {
+            if let Some(result) = crate::fs::android::take_world_export_result() {
+                if let Some(temp) = self.world_export_temp.take() {
+                    let _ = std::fs::remove_file(&temp);
+                }
+                self.world_export_name = None;
+                self.gui.importing_world = false;
+                match result {
+                    Ok(true) => self.gui.world_notice = "World exported.".into(),
+                    Ok(false) => self.gui.world_notice = "Export cancelled.".into(),
+                    Err(error) => {
+                        self.gui.settings_error = format!("Could not export world: {error:#}");
+                    }
+                }
+            }
+        }
     }
     pub(super) fn load_world_list(&mut self) -> Result<()> {
         let mut worlds: Vec<_> = singleplayer::list(&singleplayer::worlds_root())?
@@ -140,6 +293,7 @@ impl App {
         self.gui.active_mesh_threads = None;
         self.offline = Some(Terrain::empty());
         self.target = None;
+        self.touch_target = None;
         self.feedback.clear();
         if let Some(r) = &mut self.renderer {
             r.clear_world();
@@ -224,6 +378,58 @@ impl App {
             self.select_texture_pack(selected)?;
         }
         Ok(())
+    }
+    /// Handle the Android SAF pack picker's asynchronous result, if it has
+    /// arrived. The Java activity copies the chosen URI to internal storage;
+    /// this validates the ZIP, installs it in the texture pack folder and
+    /// selects it. Called from `about_to_wait` while the picker may be open.
+    #[cfg(target_os = "android")]
+    pub(super) fn poll_pack_import(&mut self) {
+        let Some(result) = crate::fs::android::take_picked_pack() else {
+            return;
+        };
+        self.pack_picker_open = false;
+        match result {
+            Ok(None) => self.gui.settings_error.clear(),
+            Ok(Some((temp, name))) => match assets::install_picked_pack(&temp, &name) {
+                Ok(path) => {
+                    self.gui.settings_error.clear();
+                    if let Err(error) = self.refresh_texture_packs() {
+                        self.gui.settings_error = format!("Could not list packs: {error:#}");
+                        return;
+                    }
+                    if let Some(index) = self
+                        .gui
+                        .packs
+                        .iter()
+                        .position(|pack| pack.path.as_deref() == Some(path.as_path()))
+                    {
+                        match self.select_texture_pack(index) {
+                            Ok(()) => {
+                                if self.gui.screen == gui::Screen::MissingTextures
+                                    && !self.atlas.missing_textures
+                                {
+                                    self.gui.textures_problem.clear();
+                                    self.gui.settings_error.clear();
+                                    self.gui.screen = gui::Screen::Main;
+                                }
+                            }
+                            Err(error) => {
+                                self.gui.settings_error =
+                                    format!("Could not load pack: {error:#}");
+                            }
+                        }
+                    }
+                }
+                Err(error) => {
+                    let _ = std::fs::remove_file(&temp);
+                    self.gui.settings_error = format!("Could not import pack: {error:#}");
+                }
+            },
+            Err(error) => {
+                self.gui.settings_error = format!("Could not import pack: {error:#}");
+            }
+        }
     }
     /// Leave the missing-textures screen once textures exist: the default pack if it has
     /// arrived (downloading it again when `download` is set), else the first added pack with
@@ -359,7 +565,7 @@ impl App {
             // GuiOptions.actionPerformed: these buttons save the current options.
             let save_from_options = matches!(
                 self.gui.screen,
-                Screen::Options | Screen::Performance | Screen::TouchLayout
+                Screen::Options | Screen::Performance | Screen::TouchLayout | Screen::TouchCircle
             ) && matches!(
                 action,
                 Action::VideoSettings | Action::Controls | Action::SettingsDone | Action::TouchLayoutDone
@@ -402,17 +608,39 @@ impl App {
             }
             Action::TouchLayout => {
                 self.gui.layout_drag = None;
+                self.gui.layout_press = None;
+                self.gui.layout_selected = 0;
+                self.gui.layout_zone_drag = None;
+                self.gui.layout_view = gui::LayoutView::Gameplay;
                 self.gui.screen = Screen::TouchLayout;
                 self.capture(false);
             }
+            Action::TouchLayoutView(view) => {
+                if self.gui.layout_view != view {
+                    self.gui.layout_view = view;
+                    self.gui.layout_drag = None;
+                    self.gui.layout_press = None;
+                    self.gui.layout_selected = 0;
+                    self.gui.layout_zone_drag = None;
+                }
+            }
             Action::TouchLayoutDone => {
                 self.gui.layout_drag = None;
+                self.gui.layout_press = None;
+                self.gui.layout_selected = 0;
+                self.gui.layout_zone_drag = None;
                 self.gui.screen = Screen::Options;
                 self.gui.options_tab = gui::TOUCH_TAB;
             }
             Action::TouchLayoutReset => {
                 self.gui.layout_drag = None;
+                self.gui.layout_press = None;
+                self.gui.layout_zone_drag = None;
                 self.gui.options.reset_touch_layout();
+            }
+            Action::TouchLayoutSnap => {
+                self.gui.options.touch_snap = self.gui.options.touch_snap.next();
+                self.persist_options();
             }
             Action::VideoSettings => self.gui.screen = Screen::VideoSettings,
             Action::MultiplayerSettings => self.gui.screen = Screen::MultiplayerSettings,
@@ -452,6 +680,16 @@ impl App {
                 self.persist_options();
             }
             Action::CancelPetName => self.gui.finish_pet_name(false),
+            Action::EditUsername => self.gui.edit_username(),
+            Action::SaveUsername => {
+                self.gui.finish_username(true);
+                if self.gui.screen != Screen::Username {
+                    self.options.username = self.gui.options.username.clone();
+                    self.persist_options();
+                    crate::settings::mark_multiplayer_intro_seen();
+                }
+            }
+            Action::CancelUsername => self.gui.finish_username(false),
             Action::ClearAppearanceCache => {
                 self.gui.appearance_cache_notice.clear();
                 let wake = self.wake.clone();
@@ -460,6 +698,16 @@ impl App {
                 })?;
                 self.gui.appearance_cache_busy = true;
                 self.gui.appearance_cache_notice = "Clearing skin/cloak cache...".into();
+            }
+            Action::TouchCircleSettings => {
+                self.gui.screen = Screen::TouchCircle;
+            }
+            Action::TouchCircleReset => {
+                self.gui.options.touch_circle_size =
+                    settings::TOUCH_CIRCLE_SIZE_DEFAULT;
+                self.gui.options.touch_circle_opacity =
+                    settings::TOUCH_CIRCLE_OPACITY_DEFAULT;
+                self.persist_options();
             }
             Action::OptionsPage(forward) => {
                 let h = self
@@ -656,8 +904,17 @@ impl App {
                 self.persist_options();
             }
             Action::Rebind(i) => self.gui.pending_binding = Some(i),
-            Action::Singleplayer => self.load_world_list()?,
+            Action::Singleplayer => {
+                self.gui.settings_error.clear();
+                self.gui.world_notice.clear();
+                self.load_world_list()?
+            }
             Action::ImportWorld => self.start_world_import(None)?,
+            Action::ExportWorld => {
+                if let Some(world) = self.gui.selected.and_then(|i| self.worlds.get(i)).cloned() {
+                    self.start_world_export(world)?;
+                }
+            }
             Action::CreateWorld => {
                 self.gui.world_name = "New World".into();
                 self.gui.world_seed.clear();
@@ -710,6 +967,71 @@ impl App {
             // Texture packs live in Options' last category: entering that
             // tab refreshes the list (see Action::OptionsTab).
             Action::TexturePacks => {}
+            Action::ImportPack => {
+                #[cfg(target_os = "android")]
+                {
+                    self.gui.settings_error.clear();
+                    crate::fs::android::pick_texture_pack()?;
+                    self.pack_picker_open = true;
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    anyhow::bail!("Importing a texture pack is available on Android")
+                }
+            }
+            Action::ManagePacks => {
+                self.gui.managing_packs = true;
+                self.gui.pack_manage_page = 0;
+                self.gui.settings_error.clear();
+            }
+            Action::PackManageDone => {
+                self.gui.managing_packs = false;
+                self.gui.pack_manage_page = 0;
+                self.gui.settings_error.clear();
+            }
+            Action::PackManagePage(forward) => {
+                let count = self
+                    .gui
+                    .packs
+                    .iter()
+                    .filter(|p| p.path.as_deref().is_some_and(assets::is_user_pack))
+                    .count();
+                let pages = count.div_ceil(crate::ui::gui::PACK_MANAGE_ROWS).max(1);
+                self.gui.pack_manage_page = if forward {
+                    (self.gui.pack_manage_page + 1).min(pages - 1)
+                } else {
+                    self.gui.pack_manage_page.saturating_sub(1)
+                };
+            }
+            Action::DeletePack(index) => {
+                if let Some(path) = self
+                    .gui
+                    .packs
+                    .get(index)
+                    .and_then(|pack| pack.path.clone())
+                {
+                    match assets::delete_pack(&path) {
+                        Ok(()) => {
+                            self.gui.settings_error.clear();
+                            self.refresh_texture_packs()?;
+                            let count = self
+                                .gui
+                                .packs
+                                .iter()
+                                .filter(|p| p.path.as_deref().is_some_and(assets::is_user_pack))
+                                .count();
+                            let pages = count
+                                .div_ceil(crate::ui::gui::PACK_MANAGE_ROWS)
+                                .max(1);
+                            self.gui.pack_manage_page =
+                                self.gui.pack_manage_page.min(pages - 1);
+                        }
+                        Err(error) => {
+                            self.gui.settings_error = format!("Could not delete pack: {error:#}");
+                        }
+                    }
+                }
+            }
             Action::OpenPackFolder => {
                 let path = assets::texture_pack_folder();
                 std::fs::create_dir_all(&path)?;
@@ -759,7 +1081,17 @@ impl App {
             }
             Action::Multiplayer => {
                 self.gui.open_servers()?;
+                if self.gui.options.username == "Player"
+                    && !crate::settings::multiplayer_intro_seen()
+                {
+                    self.gui.screen = Screen::MultiplayerIntro;
+                }
             }
+            Action::MultiplayerIntroClose => {
+                crate::settings::mark_multiplayer_intro_seen();
+                self.gui.screen = Screen::Multiplayer;
+            }
+            Action::MultiplayerIntroSetUsername => self.gui.edit_username(),
             Action::ServerJoin => {
                 if let Some(server) = self
                     .gui
@@ -1139,7 +1471,7 @@ impl App {
         }
         match key {
             KeyCode::Escape => match self.gui.screen {
-                Screen::Performance | Screen::TouchLayout => {
+                Screen::Performance | Screen::TouchLayout | Screen::TouchCircle => {
                     self.menu_action(Action::SettingsDone, event_loop)
                 }
                 Screen::MultiplayerSettings => self.menu_action(Action::SettingsDone, event_loop),
@@ -1152,6 +1484,7 @@ impl App {
                 Screen::AddWaypoint => self.menu_action(Action::CancelWaypoint, event_loop),
                 Screen::LogoText => self.menu_action(Action::CancelLogoText, event_loop),
                 Screen::PetName => self.menu_action(Action::CancelPetName, event_loop),
+                Screen::Username => self.menu_action(Action::CancelUsername, event_loop),
                 Screen::LoginSettings => self.menu_action(Action::LoginBack, event_loop),
                 Screen::SaveLogin => self.menu_action(Action::LoginDecline, event_loop),
                 // GuiScreen.keyTyped: Escape closes the options to the game, or to the title.
@@ -1192,6 +1525,7 @@ impl App {
                 }
                 Screen::Singleplayer => self.menu_action(Action::Main, event_loop),
                 Screen::Credits => self.menu_action(Action::CreditsDone, event_loop),
+                Screen::MultiplayerIntro => self.menu_action(Action::MultiplayerIntroClose, event_loop),
                 Screen::Multiplayer | Screen::Error => self.menu_action(Action::Main, event_loop),
                 Screen::DirectConnect | Screen::EditServer | Screen::DeleteServer => {
                     self.menu_action(Action::ServerBack, event_loop)
@@ -1208,6 +1542,8 @@ impl App {
                     self.menu_action(Action::SaveLogoText, event_loop);
                 } else if self.gui.screen == Screen::PetName {
                     self.menu_action(Action::SavePetName, event_loop);
+                } else if self.gui.screen == Screen::Username {
+                    self.menu_action(Action::SaveUsername, event_loop);
                 } else if self.gui.screen == Screen::LoginSettings {
                     self.menu_action(Action::LoginSave, event_loop);
                 } else if self.gui.screen == Screen::CreateWorld {

@@ -512,6 +512,8 @@ struct Layout {
     left: i32,
     width: i32,
     height: i32,
+    /// Top of the canvas, below the buttons and the display's corner inset.
+    top: i32,
     search: [i32; 4],
     options: [i32; 4],
     next: [i32; 4],
@@ -521,29 +523,37 @@ struct Layout {
     trash: Option<[i32; 4]>,
 }
 
+/// Physical-screen corner rounding and the display cutout can clip controls
+/// that reach the very edge; keep the overlay this far inside it (GUI pixels).
+const MARGIN: i32 = 12;
+
 impl Layout {
     fn new(config: &Config, ctx: &Context<'_>, x_size: i32) -> Self {
         let [w, h] = ctx.size;
+        let m = MARGIN;
         let k = (w - x_size) / 2 + 1;
-        let (mut search_x, mut search_w) = (k + x_size + 1, w - k - x_size - BUTTON - 2);
+        let (mut search_x, mut search_w) = (k + x_size + 1, w - k - x_size - BUTTON - 2 - m);
         if config.centred_search {
             search_x -= x_size;
             search_w = x_size - BUTTON - 3;
         }
         let third = (w - k - x_size) / 3;
         let sp = !ctx.multiplayer;
-        let cheat =
-            |shown: bool, x: i32| (config.cheats && shown).then_some([x, 0, BUTTON, BUTTON]);
+        let cheat = |shown: bool, x: i32| {
+            (config.cheats && shown).then_some([m + x, m, BUTTON, BUTTON])
+        };
+        let top = m + BUTTON;
         Self {
             w,
             h,
             left: (w - x_size) / 2 + x_size + 1,
-            width: w - (w - x_size) / 2 - x_size - 1,
-            height: h - BUTTON * 2 + if config.centred_search { BUTTON } else { 0 },
-            search: [search_x, h - BUTTON + 1, search_w, BUTTON - 4],
-            options: [search_x + search_w + 1, h - BUTTON - 1, BUTTON, BUTTON],
-            next: [w - third, 0, third, BUTTON],
-            prev: [k + x_size, 0, third, BUTTON],
+            width: w - (w - x_size) / 2 - x_size - 1 - m,
+            height: h - 2 * BUTTON - 2 * m + if config.centred_search { BUTTON } else { 0 },
+            top,
+            search: [search_x, h - BUTTON + 1 - m, search_w, BUTTON - 4],
+            options: [search_x + search_w + 1, h - BUTTON - 1 - m, BUTTON, BUTTON],
+            next: [w - third - m, m, third, BUTTON],
+            prev: [k + x_size, m, third, BUTTON],
             cheats: [
                 cheat(sp || !config.day_command.is_empty(), 0),
                 cheat(sp || !config.night_command.is_empty(), BUTTON),
@@ -553,7 +563,7 @@ impl Layout {
                 ),
                 cheat(sp || !config.heal_command.is_empty(), BUTTON * 3),
             ],
-            trash: (config.cheats && sp).then_some([0, h - BUTTON - 1, 60, BUTTON]),
+            trash: (config.cheats && sp).then_some([m, h - BUTTON - 1 - m, 60, BUTTON]),
         }
     }
 
@@ -566,10 +576,9 @@ impl Layout {
     fn in_canvas(&self, [x, y]: [i32; 2]) -> bool {
         let (gap_x, gap_y) = ((self.width % 18) / 2, (self.height % 18) / 2);
         x > self.left + gap_x
-            && y > self.h - BUTTON + gap_y - self.height
-            && x < self.w - gap_x
-            && y > BUTTON + gap_y
-            && y < BUTTON + self.height
+            && y > self.top + gap_y
+            && x < self.w - MARGIN - gap_x
+            && y < self.top + self.height
     }
 
     /// GuiOverlay's itemsPerPage: the whole list when none fit.
@@ -778,7 +787,7 @@ impl ItemBrowser {
                 break;
             }
             let slot_x = (layout.width % 18) / 2 + layout.left + x * 18 - 1;
-            let slot_y = y * 18 - 1 + (layout.height % 18) / 2 + BUTTON;
+            let slot_y = y * 18 - 1 + (layout.height % 18) / 2 + layout.top;
             slots.push((i, slot_x, slot_y, x, y));
             x += 1;
         }
@@ -789,8 +798,8 @@ impl ItemBrowser {
     fn hovered(&self, layout: &Layout, [px, py]: [i32; 2]) -> Option<usize> {
         let (gap_x, gap_y) = ((layout.width % 18) / 2, (layout.height % 18) / 2);
         let column = (px - gap_x - layout.left + 1) / 18;
-        let row = (py - gap_y - BUTTON) / 18;
-        if px + 2 <= layout.left + gap_x || py < BUTTON + gap_y - 1 {
+        let row = (py - gap_y - layout.top) / 18;
+        if px + 2 <= layout.left + gap_x || py < layout.top + gap_y - 1 {
             return None;
         }
         self.slots(layout)

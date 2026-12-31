@@ -125,6 +125,39 @@ impl Camera {
         )
     }
 
+    /// A world-space ray through a physical window pixel, matching the
+    /// player's first-person view: vertical FOV (zoomed by `zoom`), aspect
+    /// ratio and the camera's yaw/pitch basis. Used by touch Tap to Interact
+    /// so the finger's screen point picks exactly what is drawn there.
+    pub fn touch_ray(&self, pixel: [f32; 2], size: (u32, u32)) -> Vec3 {
+        let width = size.0.max(1) as f32;
+        let height = size.1.max(1) as f32;
+        let ndc_x = 2. * pixel[0] / width - 1.;
+        let ndc_y = 1. - 2. * pixel[1] / height;
+        let aspect = width / height;
+        // zoom_projection scales clip x/y by `zoom`, so the effective
+        // half-extents shrink by the same factor.
+        let tan_half = (self.fov.to_radians() * 0.5).tan() / f32::from(self.zoom);
+        let forward = self.forward();
+        // Camera has no roll: right stays horizontal at any pitch.
+        let right = Vec3::new(-self.yaw.sin(), 0., self.yaw.cos());
+        let up = right.cross(forward).normalize_or_zero();
+        (forward + right * (ndc_x * aspect * tan_half) + up * (ndc_y * tan_half))
+            .normalize_or_zero()
+    }
+
+    /// Projection used for touch picking: the render projection and camera
+    /// rotation without hurt/portal/bobbing view effects. Multiply by
+    /// `(world_point - eye)` before the perspective divide.
+    pub fn pick_matrix(&self, aspect: f32) -> Mat4 {
+        self.zoom_projection(Mat4::perspective_rh(
+            self.fov.to_radians(),
+            aspect,
+            WORLD_FAR,
+            WORLD_NEAR,
+        )) * self.rotation()
+    }
+
     /// A render-only camera: movement and outgoing poses keep using the player's
     /// eye and look direction, and picking uses `eye()`, including in the front view.
     pub fn view(&self, perspective: Perspective, terrain: Option<&Terrain>) -> Self {

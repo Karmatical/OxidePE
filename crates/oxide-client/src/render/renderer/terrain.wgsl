@@ -281,16 +281,20 @@ fn ui_linear(uv: vec2<f32>, layer: i32) -> vec4<f32> {
     return mix(top,bottom,f.y);
 }
 
+// Uploaded map pixels always start at the top-left of the fixed 384x384
+// texture (only `side` rows/columns are written), so normalized sampling
+// coordinates divide by the full texture side, not the active raster side.
+const MINIMAP_TEXTURE_SIDE: f32 = 384.0;
 fn minimap_texel(source: vec2<f32>, side: i32, filtering: bool, texel_pixels: f32) -> vec4<f32> {
-    let side_f = f32(side);
     let pixel = vec2<i32>(floor(source));
     if any(pixel < vec2(0)) || any(pixel >= vec2(side)) {
         return vec4(0.0);
     }
+    let norm = 1.0 / MINIMAP_TEXTURE_SIDE;
     if !filtering {
         // Adreno 305 returns black for texelFetch on this texture.
         return textureSampleLevel(minimap_texture, atlas_sampler,
-            (vec2<f32>(pixel) + vec2(0.5)) / side_f, 0.0);
+            (vec2<f32>(pixel) + vec2(0.5)) * norm, 0.0);
     }
     // At high zoom, limit the blend across each block boundary to one screen pixel.
     let p = source - 0.5;
@@ -299,13 +303,13 @@ fn minimap_texel(source: vec2<f32>, side: i32, filtering: bool, texel_pixels: f3
     let b = clamp(lo + 1, vec2(0), vec2(side - 1));
     let weight = clamp((fract(p) - 0.5) * max(1.0, texel_pixels) + 0.5, vec2(0.0), vec2(1.0));
     let top = mix(textureSampleLevel(minimap_texture, atlas_sampler,
-            (vec2<f32>(a) + vec2(0.5)) / side_f, 0.0),
+            (vec2<f32>(a) + vec2(0.5)) * norm, 0.0),
         textureSampleLevel(minimap_texture, atlas_sampler,
-            (vec2<f32>(vec2<i32>(b.x, a.y)) + vec2(0.5)) / side_f, 0.0), weight.x);
+            (vec2<f32>(vec2<i32>(b.x, a.y)) + vec2(0.5)) * norm, 0.0), weight.x);
     let bottom = mix(textureSampleLevel(minimap_texture, atlas_sampler,
-            (vec2<f32>(vec2<i32>(a.x, b.y)) + vec2(0.5)) / side_f, 0.0),
+            (vec2<f32>(vec2<i32>(a.x, b.y)) + vec2(0.5)) * norm, 0.0),
         textureSampleLevel(minimap_texture, atlas_sampler,
-            (vec2<f32>(b) + vec2(0.5)) / side_f, 0.0), weight.x);
+            (vec2<f32>(b) + vec2(0.5)) * norm, 0.0), weight.x);
     return mix(top, bottom, weight.y);
 }
 
@@ -454,6 +458,22 @@ fn surface_color(in: VertexOut) -> vec4<f32> {
         if color.a<0.1 {discard;}
         return vec4(color.rgb*in.tint_hurt.xyz,color.a);
     } else if m == 48 {
+        // Mode 48 carries two things that can never be confused by tile value:
+        // UI layers (achievement frame, stats slots) name a small layer index
+        // 19/20 in tile, while entity glow (RenderSpider's spider_eyes layer)
+        // packs a skin rectangle exactly as mode 3 does and is always far past
+        // 255. Sampling the eye skin as a UI layer returned the wrong texture
+        // (the Adreno 305 clamps out-of-range layers to the title logo), which
+        // made spider heads show title art and look see-through at night.
+        if in.tile > 255u {
+            let glow=sample_skin(in.tile,in.uv_sd.xy);
+            if glow.a<0.1 {discard;}
+            // RenderSpider: bind spider_eyes.png, glBlendFunc(SRC_ALPHA,
+            // ONE_MINUS_SRC_ALPHA), glColor4f(1,1,1,(1-brightness)*0.5).
+            // The RGB is the eye texture; the vertex tint (f1) is its opacity,
+            // so bright daylight hides the overlay and darkness lets it glow.
+            return vec4(glow.rgb,glow.a*in.tint_hurt.x);
+        }
         // A UI layer named in the tile field, for the achievement frame and
         // stats slots whose mode numbers would land past the array's end:
         // the Adreno 305 answers an out-of-range layer with the last one,
@@ -554,8 +574,38 @@ fn surface_color(in: VertexOut) -> vec4<f32> {
     } else if m == 2 {
         // Beta fills liquid sprites at runtime; raw terrain.png contains placeholders.
         color=vec4(1.0);
+    } else if m >= 14 && m <= 19 {
+        // Modes 14-19 were trimmed with the rest of the Android constant
+        // budget: 14/18 sample a sheet (signs, paintings, particles), 16/19
+        // the terrain atlas directly (RenderBlocks captures such as cactus),
+        // 15 a player skin layer and 17 the item sheet. Grouping them keeps
+        // the new literals to the range bounds; a trailing else-if keeps every
+        // common mode above off these checks.
+        let k = m - 14;
+        if k == 0 || k == 4 {
+            let sheet = sample_sheet(in.tile, in.uv_sd.xy);
+            if sheet.a < 0.1 { discard; }
+            return vec4(sheet.rgb * in.lit.xyz, select(1.0, sheet.a, k == 4));
+        }
+        if k == 2 || k == 5 {
+            let pixel = sample_terrain_atlas(in.uv_sd.xy);
+            if pixel.a < 0.1 { discard; }
+            return vec4(pixel.rgb * in.lit.xyz, select(1.0, pixel.a, k == 5));
+        }
+        if k == 1 {
+            let skin = player_texel(vec2<i32>(in.uv_sd.xy * 64.0), i32(in.tile));
+            if skin.a < 0.1 { discard; }
+            return vec4(skin.rgb * in.lit.xyz, 1.0);
+        }
+        let item = textureSampleLevel(ui_textures, atlas_sampler, in.uv_sd.xy, 3, 0.0);
+        if item.a < 0.1 { discard; }
+        return vec4(item.rgb * in.lit.xyz, 1.0);
     }
-    if m < 3 {
+    // Mode 3 is entity skin: its light lives in `lit` (tint * brightness *
+    // shade), exactly like terrain modes 0-2. It used to fall through to
+    // `uv_sd.z` (shade only), which rendered every mob and player skin at full
+    // brightness at night.
+    if m < 4 {
         return vec4(color.rgb*in.lit.xyz,color.a);
     }
     return vec4(color.rgb*in.uv_sd.z,color.a);
@@ -828,19 +878,18 @@ fn fs_weather(in: RainVertex) -> @location(0) vec4<f32> {
 }
 
 // Painting and particle sheets keep their own resolution instead of enlarging
-// every layer of the mob/armor array.
+// every layer of the mob/armor array. Sample them through the sampler at texel
+// centres: texelFetch (textureLoad) returns black on Adreno 305 for these.
+fn sheet_texel(texture: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+    let size = vec2<f32>(textureDimensions(texture));
+    let pixel = clamp(vec2<i32>(floor(uv * size)), vec2<i32>(0),
+        vec2<i32>(size) - vec2<i32>(1));
+    return textureSampleLevel(texture, atlas_sampler,
+        (vec2<f32>(pixel) + vec2(0.5)) / size, 0.0);
+}
 fn sample_sheet(layer: u32, uv: vec2<f32>) -> vec4<f32> {
-    if layer==33u {
-        let size=vec2<u32>(256u,256u);
-        let pixel=clamp(vec2<i32>(floor(uv*vec2<f32>(size))),vec2<i32>(0),vec2<i32>(size)-vec2<i32>(1));
-        return textureLoad(paintings,pixel,0);
-    }
-    if layer==34u {
-        let size=vec2<u32>(256u,256u);
-        let pixel=clamp(vec2<i32>(floor(uv*vec2<f32>(size))),vec2<i32>(0),vec2<i32>(size)-vec2<i32>(1));
-        return textureLoad(particles,pixel,0);
-    }
-    let size=vec2<u32>(64u,64u);
-    let pixel=clamp(vec2<i32>(floor(uv*vec2<f32>(size))),vec2<i32>(0),vec2<i32>(size)-vec2<i32>(1));
-    return skin_texel(pixel,i32(layer));
+    if layer == 33u { return sheet_texel(paintings, uv); }
+    if layer == 34u { return sheet_texel(particles, uv); }
+    let pixel = clamp(vec2<i32>(floor(uv * 64.0)), vec2<i32>(0), vec2<i32>(63));
+    return skin_texel(pixel, i32(layer));
 }

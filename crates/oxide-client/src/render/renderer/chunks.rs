@@ -249,7 +249,8 @@ impl Renderer {
                             origin: wgpu::Origin3d {
                                 x: tile % 16 * size,
                                 y: tile / 16 * size,
-                                z: if animation.items { 2 } else { 0 },
+                                // Same leading unused layer as update_instruments.
+                                z: if animation.items { 3 } else { 0 },
                             },
                             aspect: wgpu::TextureAspect::All,
                         },

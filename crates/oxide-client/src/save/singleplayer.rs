@@ -351,6 +351,201 @@ pub fn import_world(root: &Path, source: &Path) -> Result<World> {
     }
     Ok(world)
 }
+/// Write one world folder as a ZIP (the format the Export World button saves
+/// and the Import World button reads). Region files are already compressed, so
+/// ordinary deflate is fine; session locks and import markers stay out.
+pub fn export_world_zip(root: &Path, world: &World, destination: &Path) -> Result<()> {
+    let dir = validate(root, world)?;
+    if let Some(parent) = destination.parent() {
+        crate::fs::create_dir_all(parent)?;
+    }
+    let file = std::fs::File::create(destination)
+        .with_context(|| format!("Creating {}", destination.display()))?;
+    let mut writer = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    fn add_tree(
+        writer: &mut zip::ZipWriter<std::fs::File>,
+        base: &Path,
+        dir: &Path,
+        options: zip::write::SimpleFileOptions,
+    ) -> Result<()> {
+        let mut entries: Vec<_> = crate::fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let name = entry.file_name();
+            if matches!(
+                name.to_str(),
+                Some("session.lock" | ".oxide-importing" | ".hydra-importing" | "oxide-server.log")
+            ) {
+                continue;
+            }
+            let path = entry.path();
+            let meta = regular_metadata(&path)?;
+            let relative = path.strip_prefix(base)?;
+            let zip_name = relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            if meta.is_dir() {
+                writer.add_directory(format!("{zip_name}/"), options)?;
+                add_tree(writer, base, &path, options)?;
+            } else {
+                ensure!(meta.is_file(), "World contains a non-regular file");
+                writer.start_file(zip_name, options)?;
+                let mut source = std::fs::File::open(&path)?;
+                std::io::copy(&mut source, writer)?;
+            }
+        }
+        Ok(())
+    }
+    add_tree(&mut writer, &dir, &dir, options)?;
+    writer.finish().context("Finishing world ZIP")?;
+    Ok(())
+}
+
+/// A filename the save picker suggests for an exported world.
+pub fn export_file_name(world: &World) -> String {
+    let mut base: String = world
+        .name
+        .trim()
+        .chars()
+        .map(|c| {
+            if "/\\\n\r\t\0`?*\\<>|\":".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    if base.trim_matches(['.', ' ']).is_empty() {
+        base = "World".into();
+    }
+    format!("{base}.zip")
+}
+
+/// Find the level folder inside an extracted world ZIP: either the root has
+/// level.dat, it has a `world/` subfolder, or one of its child folders does.
+fn locate_world_folder(dir: &Path, depth: usize) -> Option<(PathBuf, PathBuf)> {
+    let has_level = |path: &Path| {
+        crate::fs::is_file(&path.join("level.dat")) || crate::fs::is_file(&path.join("level.dat_old"))
+    };
+    if has_level(dir) {
+        return Some((dir.to_path_buf(), dir.to_path_buf()));
+    }
+    let nested = dir.join("world");
+    if has_level(&nested) {
+        return Some((dir.to_path_buf(), nested));
+    }
+    if depth == 0 {
+        return None;
+    }
+    let mut children: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .collect();
+    children.sort();
+    for child in children {
+        if let Some(found) = locate_world_folder(&child, depth - 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Import a world ZIP: extracts safely into the saves folder, then installs it
+/// as a new world like `import_world`. Accepts R12 exports (oxide-world.json +
+/// world/level.dat) and zipped Beta 1.7.3 Java world folders.
+pub fn import_world_zip(root: &Path, source: &Path) -> Result<World> {
+    ensure!(regular_metadata(source)?.is_file(), "Choose a world ZIP file");
+    let file = std::fs::File::open(source).with_context(|| format!("Opening {}", source.display()))?;
+    let mut archive = zip::ZipArchive::new(file).context("The file is not a readable ZIP")?;
+    ensure!(archive.len() <= 200_000, "The ZIP has too many files");
+    crate::fs::create_dir_all(root)?;
+    let staging = root.join(".oxide-unzip");
+    if staging.exists() {
+        crate::fs::remove_dir_all(&staging)?;
+    }
+    crate::fs::create_dir(&staging)?;
+    let result = (|| -> Result<World> {
+        let mut total = 0u64;
+        for index in 0..archive.len() {
+            let mut entry = archive.by_index(index)?;
+            ensure!(!entry.is_symlink(), "The ZIP contains a symbolic link");
+            let relative = entry
+                .enclosed_name()
+                .context("The ZIP contains an unsafe path")?;
+            let destination = staging.join(&relative);
+            if entry.is_dir() {
+                crate::fs::create_dir_all(&destination)?;
+                continue;
+            }
+            ensure!(entry.is_file(), "The ZIP contains a non-regular file");
+            total = total.saturating_add(entry.size());
+            ensure!(total <= 8 * 1024 * 1024 * 1024, "The ZIP is too large to import");
+            if let Some(parent) = destination.parent() {
+                crate::fs::create_dir_all(parent)?;
+            }
+            let mut output = std::fs::File::create(&destination)?;
+            std::io::copy(&mut entry, &mut output)?;
+        }
+        let (world_folder, level_root) =
+            locate_world_folder(&staging, 2).context("The ZIP does not contain a Beta world (level.dat)")?;
+        let (mut name, mut seed) = java_world_info(&level_root)?;
+        let meta_file = [world_folder.join("oxide-world.json"), world_folder.join("hydra-world.json")]
+            .into_iter()
+            .find(|path| crate::fs::is_file(path));
+        if let Some(meta_file) = meta_file
+            && let Ok(text) = crate::fs::read_to_string(&meta_file)
+            && let Ok(meta) = serde_json::from_str::<serde_json::Value>(&text)
+        {
+            if let Some(value) = meta["name"].as_str().filter(|value| !value.is_empty()) {
+                name = value.to_owned();
+            }
+            if let Some(value) = meta["seed"].as_str() {
+                seed = value.to_owned();
+            }
+        }
+        let world = create(root, &name, &seed)?;
+        fn copy_tree(source: &Path, target: &Path) -> Result<()> {
+            crate::fs::create_dir(target)?;
+            for entry in crate::fs::read_dir(source)? {
+                let entry = entry?;
+                if entry.file_name() == "session.lock" {
+                    continue;
+                }
+                let meta = regular_metadata(&entry.path())?;
+                let dest = target.join(entry.file_name());
+                if meta.is_dir() {
+                    copy_tree(&entry.path(), &dest)?;
+                } else {
+                    ensure!(meta.is_file(), "World contains a non-regular file");
+                    crate::fs::copy(entry.path(), dest)?;
+                }
+            }
+            Ok(())
+        }
+        let complete = (|| -> Result<()> {
+            crate::fs::write(world.path.join(".oxide-importing"), [])?;
+            copy_tree(&level_root, &world.path.join("world"))?;
+            crate::fs::remove_file(world.path.join(".oxide-importing"))?;
+            Ok(())
+        })();
+        if let Err(error) = complete {
+            if world.path.parent() == Some(root) {
+                let _ = crate::fs::remove_dir_all(&world.path);
+            }
+            return Err(error.context("Importing world ZIP"));
+        }
+        Ok(world)
+    })();
+    let _ = crate::fs::remove_dir_all(&staging);
+    result
+}
+
 /// A vanilla server JAR to run worlds on instead, when one is configured.
 pub fn server_jar(explicit: Option<&Path>) -> Result<Option<PathBuf>> {
     let configured =

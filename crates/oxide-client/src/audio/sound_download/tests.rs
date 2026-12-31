@@ -74,7 +74,7 @@ fn present_files_are_not_fetched_again() {
         size: 4,
     };
     // A matching file is settled without touching the network.
-    assert!(!fetch(&root, &agent(), &entry).unwrap());
+    assert!(!fetch(&root, &Downloader::new(), &entry).unwrap());
     std::fs::write(root.join(COMPLETE), SOURCE).unwrap();
     assert!(start(root.clone()).is_none());
     std::fs::remove_dir_all(root).unwrap();

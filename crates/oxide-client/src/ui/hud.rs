@@ -154,6 +154,13 @@ pub struct Hud {
     pub on_fire: bool,
     pub health: i16,
     pub cursor: [f32; 2],
+    /// Where the inventory paper doll looks; None is the neutral frontal pose.
+    pub portrait_cursor: Option<[f32; 2]>,
+    /// Physical pixels to raise the bottom hotbar cluster (touch spacing from
+    /// Android's gesture inset); zero keeps the vanilla bottom-row layout.
+    pub hotbar_lift: f32,
+    /// Tap to Interact has no centre cursor; the finger is the pointer.
+    pub hide_crosshair: bool,
     pub look: Option<crate::player_appearance::Look>,
     pub third_person: bool,
     pub sleeping: bool,
@@ -161,6 +168,11 @@ pub struct Hud {
     pub sleep_timer: i32,
     pub air: Option<i16>,
     pub show_debug: bool,
+    /// Minimal F3 modes: an FPS counter and/or compact "X, Y, Z" coordinates.
+    pub fps_only: bool,
+    pub show_coordinates: bool,
+    pub coordinates: [i32; 3],
+    pub fps: f32,
     pub flight_speed: Option<u16>,
     pub debug: crate::debug_overlay::DebugOverlay,
     /// How far into a portal the player is, this frame.
@@ -239,7 +251,8 @@ impl Hud {
             (size.0 as f32 / scale as f32).ceil(),
             (size.1 as f32 / scale as f32).ceil(),
         );
-        let (left, bottom) = ((w / 2.).floor() - 91., h - 22.);
+        let lift = self.hotbar_lift / scale as f32;
+        let (left, bottom) = ((w / 2.).floor() - 91., h - 22. - lift);
         let mut b = Builder {
             mesh: Mesh::default(),
             scale: scale as f32,
@@ -288,7 +301,7 @@ impl Hud {
         b.sprite(
             [
                 left - 1. + f32::from(inventory.selected) * 20.,
-                h - 23.,
+                h - 23. - lift,
                 24.,
                 22.,
             ],
@@ -306,7 +319,7 @@ impl Hud {
             } else {
                 0
             };
-            let pos = [left + heart as f32 * 8., h - 32. + jitter as f32, 9., 9.];
+            let pos = [left + heart as f32 * 8., h - 32. + jitter as f32 - lift, 9., 9.];
             b.sprite(pos, [if blink { 25. } else { 16. }, 0., 9., 9.], 5.);
             let threshold = (heart * 2 + 1) as i16;
             if blink && self.previous_health >= threshold {
@@ -339,7 +352,7 @@ impl Hud {
             let total = (f32::from(air) * 10. / 300.).ceil().max(0.) as u32;
             for i in 0..total.min(10) {
                 b.sprite(
-                    [left + i as f32 * 8., h - 41., 9., 9.],
+                    [left + i as f32 * 8., h - 41. - lift, 9., 9.],
                     [if i < full { 16. } else { 25. }, 18., 9., 9.],
                     5.,
                 );
@@ -349,7 +362,7 @@ impl Hud {
             for i in 0..10 {
                 let threshold = i * 2 + 1;
                 b.sprite(
-                    [left + 182. - i as f32 * 8. - 9., h - 32., 9., 9.],
+                    [left + 182. - i as f32 * 8. - 9., h - 32. - lift, 9., 9.],
                     [
                         if armor > threshold {
                             34.
@@ -371,7 +384,7 @@ impl Hud {
                 continue;
             };
             let x = left + 3. + slot as f32 * 20.;
-            let y = h - 19.;
+            let y = h - 19. - lift;
             let start = b.mesh.vertices.len();
             b.item(*stack, x, y);
             let remaining = inventory.pickup_remaining(slot, web_time::Instant::now());
@@ -401,11 +414,13 @@ impl Hud {
             scale: scale as f32,
             glyph_widths,
         };
-        cross.sprite(
-            [(w / 2.).floor() - 7., (h / 2.).floor() - 7., 16., 16.],
-            [0., 0., 16., 16.],
-            5.,
-        );
+        if !self.hide_crosshair {
+            cross.sprite(
+                [(w / 2.).floor() - 7., (h / 2.).floor() - 7., 16., 16.],
+                [0., 0., 16., 16.],
+                5.,
+            );
+        }
         if let Some(speed) = self.flight_speed {
             b.text(
                 &format!("Flight enabled @ {speed}x speed"),
@@ -416,6 +431,38 @@ impl Hud {
         }
         if self.show_debug {
             self.debug.build(&mut b, size, (w, h));
+        } else {
+            // Minimal modes put FPS and coordinates on one line. Coordinates
+            // start at a fixed column wide enough for a five-digit FPS plus a
+            // gap, so ordinary FPS changes never move them; only an FPS wider
+            // than that slot pushes them right (never overlapping or clipping).
+            let mut fps_width = 0.;
+            if self.fps_only {
+                let fps = fit(
+                    &format!("{} fps", (self.fps + 0.5).floor() as i32),
+                    &b,
+                    w - 4.,
+                );
+                fps_width = b.width(&fps);
+                b.text(&fps, 2., 2., [1.; 3]);
+            }
+            if self.show_coordinates {
+                const FIXED_COORDS_X: f32 = 64.;
+                let x = if self.fps_only {
+                    (2. + fps_width + 6.).max(FIXED_COORDS_X)
+                } else {
+                    2.
+                };
+                let coords = fit(
+                    &format!(
+                        "{}, {}, {}",
+                        self.coordinates[0], self.coordinates[1], self.coordinates[2]
+                    ),
+                    &b,
+                    (w - x - 2.).max(1.),
+                );
+                b.text(&coords, x, 2., [1.; 3]);
+            }
         }
         // GuiIngame.renderGameOverlay: the record's name over the hotbar, fading out over its
         // last second and turning through the colours.
@@ -426,7 +473,7 @@ impl Hud {
             b.text(
                 &self.record.0,
                 (w / 2.).floor() - (width / 2.).floor(),
-                h - 52.,
+                h - 52. - lift,
                 hsb(self.record.1 / 50., 0.7, 0.6),
             );
             for vertex in &mut b.mesh.vertices[start..] {
@@ -497,9 +544,14 @@ impl Hud {
                 );
             }
             if window.kind == 4 {
-                let pose = crate::entity_mesh::PortraitPose::from_cursor(
-                    left + 51. - (self.cursor[0] / scale as f32).floor(),
-                    top + 25. - (self.cursor[1] / scale as f32).floor(),
+                let pose = self.portrait_cursor.map_or_else(
+                    crate::entity_mesh::PortraitPose::default,
+                    |cursor| {
+                        crate::entity_mesh::PortraitPose::from_cursor(
+                            left + 51. - (cursor[0] / scale as f32).floor(),
+                            top + 25. - (cursor[1] / scale as f32).floor(),
+                        )
+                    },
                 );
                 let mut doll = crate::entity_mesh::portrait_with_fire(
                     inventory,
@@ -569,6 +621,95 @@ pub fn gui_size(size: (u32, u32)) -> (f32, (f32, f32)) {
         ),
     )
 }
+/// Bedrock's touch circle, in GUI pixels (the unit the HUD and hotbar use).
+///
+/// Measured from a 2800x1260 Bedrock screenshot at GUI scale 6: the outer
+/// ring is 280 px across (46 2/3 GUI px, 2 1/3 hotbar slot widths), the line
+/// is about 7 px wide (1.2 GUI px), and the ring is a pale white-lavender
+/// (about 82% opaque). The default follows the GUI scale, so the circle
+/// stays in the same proportion to the hotbar on phones, tablets and every
+/// other screen size; the size setting scales this by 50..200%.
+pub const TOUCH_CIRCLE_DIAMETER_GUI: f32 = 140.0 / 3.0;
+const TOUCH_CIRCLE_LINE_GUI: f32 = 1.2;
+const TOUCH_CIRCLE_SEGMENTS: usize = 64;
+const TOUCH_CIRCLE_RING_ALPHA: f32 = 210.0 / 255.0;
+const TOUCH_CIRCLE_FILL_ALPHA: f32 = 90.0 / 255.0;
+const TOUCH_CIRCLE_COLOR: [f32; 3] = [0.94, 0.94, 1.0];
+
+pub fn touch_circle_diameter(size_percent: u8) -> f32 {
+    let percent = size_percent.clamp(
+        crate::settings::TOUCH_CIRCLE_SIZE_MIN,
+        crate::settings::TOUCH_CIRCLE_SIZE_MAX,
+    );
+    TOUCH_CIRCLE_DIAMETER_GUI * f32::from(percent) / 100.
+}
+
+/// Draw the Bedrock-style touch circle at `center` in GUI pixels.
+///
+/// `diameter` is the outer diameter in GUI pixels, `fill` is mining progress
+/// (0..1, drawn as a translucent disc growing from the centre), and `opacity`
+/// multiplies both alphas (0..1). Non-finite or out-of-range inputs are
+/// clamped or ignored rather than producing invalid mesh vertices.
+pub fn touch_circle(
+    b: &mut Builder<'_>,
+    center: [f32; 2],
+    diameter: f32,
+    fill: f32,
+    opacity: f32,
+) {
+    if !center[0].is_finite()
+        || !center[1].is_finite()
+        || !diameter.is_finite()
+        || !opacity.is_finite()
+        || diameter <= 0.
+        || opacity <= 0.
+    {
+        return;
+    }
+    let diameter = diameter.clamp(2., 400.);
+    let opacity = opacity.clamp(0., 1.);
+    let fill = if fill.is_finite() {
+        fill.clamp(0., 1.)
+    } else {
+        0.
+    };
+    let outer = diameter / 2.;
+    let inner = (outer - TOUCH_CIRCLE_LINE_GUI).max(0.);
+    let at = |i: usize, radius: f32| {
+        let angle = i as f32 / TOUCH_CIRCLE_SEGMENTS as f32 * std::f32::consts::TAU;
+        [
+            center[0] + angle.cos() * radius,
+            center[1] + angle.sin() * radius,
+        ]
+    };
+    if fill > 0. && inner > 0. {
+        let radius = inner * fill;
+        for i in 0..TOUCH_CIRCLE_SEGMENTS {
+            // One centre-anchored wedge; the duplicated centre keeps the
+            // existing quad helper and leaves one degenerate triangle.
+            b.alpha_corners(
+                [center, center, at(i + 1, radius), at(i, radius)],
+                TOUCH_CIRCLE_COLOR,
+                TOUCH_CIRCLE_FILL_ALPHA * opacity,
+            );
+        }
+    }
+    if inner > 0. {
+        for i in 0..TOUCH_CIRCLE_SEGMENTS {
+            b.alpha_corners(
+                [
+                    at(i, outer),
+                    at(i + 1, outer),
+                    at(i + 1, inner),
+                    at(i, inner),
+                ],
+                TOUCH_CIRCLE_COLOR,
+                TOUCH_CIRCLE_RING_ALPHA * opacity,
+            );
+        }
+    }
+}
+
 /// java.awt.Color.HSBtoRGB.
 fn hsb(hue: f32, saturation: f32, brightness: f32) -> [f32; 3] {
     let h = (hue - hue.floor()) * 6.;

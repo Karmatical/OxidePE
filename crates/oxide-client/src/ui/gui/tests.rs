@@ -194,6 +194,33 @@ fn texture_packs_live_in_last_options_tab() {
 }
 
 #[test]
+fn texture_packs_have_a_manager() {
+    let mut gui = Gui::new(true);
+    gui.open_options();
+    gui.options_category(TEXTURE_PACKS_TAB);
+    let manage = buttons(&gui, 320., 240.)
+        .into_iter()
+        .find(|b| b.action == Action::ManagePacks)
+        .expect("Texture Packs tab has a Manage button");
+    assert_eq!(
+        gui.click(
+            [manage.rect[0] + 4., manage.rect[1] + 4.],
+            (320, 240)
+        ),
+        Some(Action::ManagePacks)
+    );
+    gui.managing_packs = true;
+    let done = buttons(&gui, 320., 240.)
+        .into_iter()
+        .find(|b| b.action == Action::PackManageDone)
+        .expect("manager has a Done button");
+    assert_eq!(
+        gui.click([done.rect[0] + 4., done.rect[1] + 4.], (320, 240)),
+        Some(Action::PackManageDone)
+    );
+}
+
+#[test]
 fn pack_rows_select_on_click() -> anyhow::Result<()> {
     use super::*;
     let atlas = crate::assets::Atlas::load(None, true)?;
@@ -230,7 +257,7 @@ fn main_menu_is_three_touch_quads() {
     let entries = buttons(&gui, 320., 240.);
     assert_eq!(entries.len(), 3);
     let labels: Vec<_> = entries.iter().map(|b| b.label.as_str()).collect();
-    assert_eq!(labels, ["Join Game", "Start Game", "Options"]);
+    assert_eq!(labels, ["Multiplayer", "Singleplayer", "Options"]);
     let actions: Vec<_> = entries.iter().map(|b| b.action).collect();
     assert_eq!(
         actions,
@@ -1031,8 +1058,9 @@ fn cache_clear_disabled_while_working() {
     );
     assert!(!gui.release_slider(), "camera drag applies live and does not save");
     gui.options_category(MULTIPLAYER_TAB);
-    // Make the helper turn pages until the row shows, as a player would.
-    gui.options_page = 1;
+    // The username editor joins the Multiplayer tab, so the two extra rows sit
+    // on the last page at this height. Make the helper turn there as a player would.
+    gui.options_page = 2;
     let cosmetics = at(
         &gui,
         Action::Change(crate::settings::Setting::DisableOsmCosmetics),
@@ -1043,7 +1071,6 @@ fn cache_clear_disabled_while_working() {
             crate::settings::Setting::DisableOsmCosmetics
         ))
     );
-    gui.options_page = 2;
     let cache = at(&gui, Action::ClearAppearanceCache);
     assert_eq!(gui.click(cache, (320, 240)), Some(Action::ClearAppearanceCache));
     gui.appearance_cache_busy = true;
@@ -1062,6 +1089,143 @@ fn cache_clear_disabled_while_working() {
             .iter()
             .any(|b| b.action == Action::ClearAppearanceCache)
     );
+}
+
+#[test]
+fn username_is_edited_from_the_multiplayer_tab() {
+    let mut gui = Gui::new(true);
+    gui.open_options();
+    gui.options_category(MULTIPLAYER_TAB);
+    let row = buttons(&gui, 320., 240.)
+        .into_iter()
+        .find(|b| b.action == Action::EditUsername)
+        .expect("Multiplayer tab shows the username editor");
+    assert!(row.label.starts_with("Username: "));
+    let at = [row.rect[0] + 4., row.rect[1] + 4.];
+    assert_eq!(gui.click(at, (320, 240)), Some(Action::EditUsername));
+    gui.edit_username();
+    gui.select_all();
+    gui.text("Alex");
+    gui.finish_username(true);
+    assert_eq!(gui.options.username, "Alex");
+    assert_eq!(gui.screen, Screen::Options);
+    assert_eq!(gui.options_tab, MULTIPLAYER_TAB);
+}
+#[test]
+fn username_is_also_in_the_multiplayer_menu() {
+    let mut gui = Gui::new(true);
+    gui.screen = Screen::Multiplayer;
+    let row = buttons(&gui, 320., 240.)
+        .into_iter()
+        .find(|b| b.action == Action::EditUsername)
+        .expect("server list has a compact Username button");
+    assert!(row.rect[0] + row.rect[2] <= 320. && row.rect[2] <= 100.);
+    assert_eq!(
+        gui.click([row.rect[0] + 4., row.rect[1] + 4.], (320, 240)),
+        Some(Action::EditUsername)
+    );
+    gui.edit_username();
+    assert_eq!(gui.screen, Screen::Username);
+    gui.finish_username(false);
+    assert_eq!(gui.screen, Screen::Multiplayer);
+    gui.edit_username();
+    gui.select_all();
+    gui.text("Alex");
+    gui.finish_username(true);
+    assert_eq!(gui.options.username, "Alex");
+    assert_eq!(gui.screen, Screen::Multiplayer);
+}
+#[test]
+fn touch_shift_setting_is_in_oxide_options() {
+    use crate::settings::Setting;
+    let mut gui = Gui::new(true);
+    gui.open_options();
+    gui.options_category(OXIDE_TAB);
+    let row = buttons(&gui, 320., 240.)
+        .into_iter()
+        .find(|b| b.action == Action::Change(Setting::TouchShift))
+        .expect("Oxide tab has the touch Shift mode");
+    assert_eq!(row.label, "Touch Shift: Hold");
+    assert_eq!(
+        gui.click([row.rect[0] + 4., row.rect[1] + 4.], (320, 240)),
+        Some(Action::Change(Setting::TouchShift))
+    );
+    gui.options.change(Setting::TouchShift);
+    assert_eq!(gui.options.touch_shift, crate::settings::ShiftMode::Toggle);
+    assert_eq!(gui.options.label(Setting::TouchShift), "Touch Shift: Toggle");
+}
+#[test]
+fn auto_jump_setting_is_in_touch_options() {
+    use crate::settings::Setting;
+    let mut gui = Gui::new(true);
+    gui.open_options();
+    gui.options_category(TOUCH_TAB);
+    let row = buttons(&gui, 320., 240.)
+        .into_iter()
+        .find(|b| b.action == Action::Change(Setting::AutoJump))
+        .expect("Touch tab has the Auto Jump toggle");
+    assert_eq!(row.label, "Auto Jump: ON");
+    assert_eq!(
+        gui.click([row.rect[0] + 4., row.rect[1] + 4.], (320, 240)),
+        Some(Action::Change(Setting::AutoJump))
+    );
+    gui.options.change(Setting::AutoJump);
+    assert!(!gui.options.auto_jump);
+    assert_eq!(gui.options.label(Setting::AutoJump), "Auto Jump: OFF");
+}
+#[test]
+fn touch_hotbar_spacing_options_work() {
+    use crate::settings::Setting;
+    let mut gui = Gui::new(true);
+    gui.open_options();
+    gui.options_category(TOUCH_TAB);
+    let first_page = buttons(&gui, 320., 240.);
+    let lift = first_page
+        .iter()
+        .find(|b| b.action == Action::Change(Setting::TouchHotbarLift))
+        .expect("Touch tab has the hotbar lift option");
+    assert_eq!(lift.label, "Hotbar Lift: 24 px");
+    assert_eq!(
+        gui.click([lift.rect[0] + 4., lift.rect[1] + 4.], (320, 240)),
+        Some(Action::Change(Setting::TouchHotbarLift))
+    );
+    gui.options.change(Setting::TouchHotbarLift);
+    assert_eq!(gui.options.touch_hotbar_lift, 48);
+    assert_eq!(gui.options.label(Setting::TouchHotbarLift), "Hotbar Lift: 48 px");
+    gui.options.change(Setting::TouchHotbarLift);
+    gui.options.change(Setting::TouchHotbarLift);
+    assert_eq!(gui.options.touch_hotbar_lift, 0);
+    assert_eq!(gui.options.label(Setting::TouchHotbarLift), "Hotbar Lift: Off");
+    // Change Layout now sits under sensitivity on the first page, so the
+    // touch hotbar size row is on the next page at this small height.
+    gui.options_page = 1;
+    let next_page = buttons(&gui, 320., 240.);
+    let size = next_page
+        .iter()
+        .find(|b| b.action == Action::Change(Setting::TouchHotbarSize))
+        .expect("Touch tab has the hotbar touch size option");
+    assert_eq!(size.label, "Hotbar Touch Size: 100%");
+    gui.options.change(Setting::TouchHotbarSize);
+    assert_eq!(gui.options.touch_hotbar_size, 125);
+    assert_eq!(gui.options.label(Setting::TouchHotbarSize), "Hotbar Touch Size: 125%");
+}
+#[test]
+fn touch_mode_setting_switches_controls() {
+    use crate::settings::Setting;
+    let mut gui = Gui::new(true);
+    gui.open_options();
+    gui.options_category(TOUCH_TAB);
+    let row = buttons(&gui, 320., 240.)
+        .into_iter()
+        .find(|b| b.action == Action::Change(Setting::TouchMode))
+        .expect("Touch tab has the Touch Mode switch");
+    assert_eq!(row.label, "Touch Mode: Tap to Interact");
+    assert_eq!(gui.options.touch_mode, crate::settings::TouchMode::Tap);
+    gui.options.change(Setting::TouchMode);
+    assert_eq!(gui.options.touch_mode, crate::settings::TouchMode::Crosshair);
+    assert_eq!(gui.options.label(Setting::TouchMode), "Touch Mode: Crosshair");
+    gui.options.change(Setting::TouchMode);
+    assert_eq!(gui.options.touch_mode, crate::settings::TouchMode::Tap);
 }
 #[test]
 fn settings_menus_fit() {
@@ -1574,7 +1738,7 @@ fn sensitivity_slider_uses_beta_gui_pixels() {
     gui.options.set_slider(Setting::TouchSensitivity, value);
     assert!(!gui.drag_slider([1000., 900.], size));
     gui.sample_sensitivity_drag([(rect[0] + 4. + 1000.) * scale, 900.], size);
-    assert_eq!(gui.options.touch_sensitivity, 1.);
+    assert_eq!(gui.options.touch_sensitivity, 2.);
     gui.sample_sensitivity_drag([0., -25.], size);
     assert_eq!(gui.options.touch_sensitivity, 0.);
     assert!(
@@ -1584,10 +1748,12 @@ fn sensitivity_slider_uses_beta_gui_pixels() {
     gui.sample_sensitivity_drag([1000., 900.], size);
     assert_eq!(gui.options.touch_sensitivity, 0.);
 
-    gui.options.set_slider(Setting::TouchSensitivity, 0.1234);
+    // The slider spans 0..=2 in 0.05 steps; half-way is the 1.00 default.
+    gui.options.set_slider(Setting::TouchSensitivity, 0.5);
+    assert_eq!(gui.options.touch_sensitivity, 1.0);
     // The thicker 16px knob is centred on x+4+value*(width-8); its left edge
     // snaps to whole pixels, so check the leftmost vertex of the knob run.
-    let knob_edge = ((rect[0] + 4. + 0.1234 * (rect[2] - 8.) - 8.).clamp(rect[0], rect[0] + rect[2] - 16.)) * scale;
+    let knob_edge = ((rect[0] + 4. + 0.5 * (rect[2] - 8.) - 8.).clamp(rect[0], rect[0] + rect[2] - 16.)) * scale;
     let knob = knob_edge;
     let mesh = gui.build(size, [512., 200.], &[6; 256], None);
     assert!(mesh.vertices.iter().any(|vertex| {
@@ -1598,7 +1764,7 @@ fn sensitivity_slider_uses_beta_gui_pixels() {
 
     gui.screen = Screen::Error;
     gui.sample_sensitivity_drag([1000., 900.], size);
-    assert_eq!(gui.options.touch_sensitivity, 0.1234);
+    assert_eq!(gui.options.touch_sensitivity, 1.0);
     assert!(gui.active_slider.is_none());
 }
 
@@ -2037,14 +2203,22 @@ fn options_panel_pages() {
 #[test]
 fn touch_layout_editor_moves_its_controls() {
     let mut gui = Gui::new(true);
+    // Tap to Interact is the default from r11; the editor geometry test uses
+    // Crosshair so the Mine/Use controls (hidden in Tap) are selectable too.
+    gui.options.touch_mode = crate::settings::TouchMode::Crosshair;
     gui.screen = Screen::TouchLayout;
     let size = (320, 240);
     let rects = super::layout::editor_rects((320., 240.), &gui.options.touch_offsets());
     let [x, y, width, height] = rects[0];
     let grab = [x + width / 2., y + height / 2.];
     assert_eq!(gui.click(grab, size), None);
-    assert!(gui.layout_drag.is_some());
+    // A press alone is not a drag: the dead zone protects taps and selection.
+    assert!(gui.layout_drag.is_none());
+    assert!(gui.layout_press.is_some());
+    gui.drag([grab[0] + 3., grab[1] + 3.], size);
+    assert_eq!(gui.options.touch_offsets()[0], [0., 0.]);
     gui.drag([grab[0] - 30., grab[1] - 20.], size);
+    assert!(gui.layout_drag.is_some());
     assert_eq!(gui.options.touch_offsets()[0], [-30., -20.]);
     gui.release();
     assert!(gui.layout_drag.is_none());
@@ -2056,6 +2230,95 @@ fn touch_layout_editor_moves_its_controls() {
     let moved = super::layout::editor_rects((320., 240.), &gui.options.touch_offsets());
     assert_eq!(moved[0][0], 0.);
     assert_eq!(moved[0][1], 18.);
+    gui.release();
+    // A tap toggles selection; selected controls move together.
+    gui.options.reset_touch_layout();
+    gui.layout_selected = 0;
+    let rects = super::layout::editor_rects((320., 240.), &gui.options.touch_offsets());
+    for index in [0, 2] {
+        let [x, y, w, h] = rects[index];
+        gui.click([x + w / 2., y + h / 2.], size);
+        gui.release();
+    }
+    assert_eq!(gui.layout_selected & 0b101, 0b101);
+    let [x, y, w, h] = rects[0];
+    gui.click([x + w / 2., y + h / 2.], size);
+    gui.drag([x + w / 2. + 20., y + h / 2. + 10.], size);
+    let both = gui.options.touch_offsets();
+    assert_eq!(both[0], [20., 10.]);
+    assert_eq!(both[2], [20., 10.]);
+    gui.release();
+    // Snap rounds the dragged control's top-left to the chosen grid.
+    gui.options.reset_touch_layout();
+    gui.options.touch_snap = crate::settings::SnapGrid::Medium;
+    gui.layout_selected = 0;
+    let rects = super::layout::editor_rects((320., 240.), &gui.options.touch_offsets());
+    let [x, y, w, h] = rects[0];
+    gui.click([x + w / 2., y + h / 2.], size);
+    gui.drag([x + w / 2. + 25., y + h / 2. + 25.], size);
+    let snapped = super::layout::editor_rects((320., 240.), &gui.options.touch_offsets());
+    assert_eq!(snapped[0][0] % 16., 0.);
+    assert_eq!(snapped[0][1] % 16., 0.);
+    gui.release();
+    gui.options.touch_snap = crate::settings::SnapGrid::Off;
+    // Chat (old index 7) is draggable without truncating the offsets vector.
+    gui.options.reset_touch_layout();
+    let rects = super::layout::editor_rects((320., 240.), &gui.options.touch_offsets());
+    let [x, y, w, h] = rects[7];
+    gui.click([x + w / 2., y + h / 2.], size);
+    gui.drag([x + w / 2. - 20., y + h / 2. + 20.], size);
+    assert_eq!(gui.options.touch_offsets()[7], [-20., 20.]);
+    assert_eq!(gui.options.touch_layout.len(), crate::settings::TOUCH_CONTROLS);
+    gui.release();
+    // Drop is editable in the gameplay view; Shift and Close live in the
+    // inventory view, so Shift no longer overlaps the walk pad.
+    assert_eq!(super::layout::EDITOR_CONTROLS[8], "Drop");
+    assert_eq!(super::layout::EDITOR_CONTROLS[9], "Shift");
+    assert_eq!(super::layout::EDITOR_CONTROLS[10], "Close");
+    assert_eq!(super::layout::EDITOR_CONTROLS[11], "Minimap");
+    assert!(super::layout::editor_visible(
+        crate::settings::TouchMode::Tap,
+        crate::ui::gui::LayoutView::Minimap,
+        11
+    ));
+    assert!(!super::layout::editor_visible(
+        crate::settings::TouchMode::Tap,
+        crate::ui::gui::LayoutView::Gameplay,
+        11
+    ));
+    let cross = crate::settings::TouchMode::Crosshair;
+    assert!(super::layout::editor_visible(cross, crate::ui::gui::LayoutView::Gameplay, 2));
+    assert!(super::layout::editor_visible(cross, crate::ui::gui::LayoutView::Gameplay, 3));
+    assert!(super::layout::editor_visible(cross, crate::ui::gui::LayoutView::Gameplay, 8));
+    assert!(!super::layout::editor_visible(cross, crate::ui::gui::LayoutView::Gameplay, 9));
+    assert!(!super::layout::editor_visible(cross, crate::ui::gui::LayoutView::Gameplay, 10));
+    assert!(super::layout::editor_visible(cross, crate::ui::gui::LayoutView::Inventory, 9));
+    assert!(super::layout::editor_visible(cross, crate::ui::gui::LayoutView::Inventory, 10));
+    // Tap to Interact replaces Mine/Use with finger taps: hidden in the editor.
+    let tap = crate::settings::TouchMode::Tap;
+    assert!(!super::layout::editor_visible(tap, crate::ui::gui::LayoutView::Gameplay, 2));
+    assert!(!super::layout::editor_visible(tap, crate::ui::gui::LayoutView::Gameplay, 3));
+    assert!(super::layout::editor_visible(tap, crate::ui::gui::LayoutView::Gameplay, 0));
+    assert!(super::layout::editor_visible(tap, crate::ui::gui::LayoutView::Gameplay, 8));
+    let view = buttons(&gui, 320., 240.)
+        .into_iter()
+        .find(|button| {
+            button.action
+                == Action::TouchLayoutView(crate::ui::gui::LayoutView::Inventory)
+        })
+        .expect("layout editor has an Inventory view tab");
+    assert_eq!(view.label, "Inventory");
+    gui.layout_view = crate::ui::gui::LayoutView::Inventory;
+    gui.layout_selected = 0;
+    let rects = super::layout::editor_rects((320., 240.), &gui.options.touch_offsets());
+    assert_eq!(rects[10][1], 64., "Close starts below the top-left options");
+    for index in [9, 10] {
+        let [x, y, w, h] = rects[index];
+        gui.click([x + w / 2., y + h / 2.], size);
+        gui.drag([x + w / 2. + 20., y + h / 2. + 20.], size);
+        assert_eq!(gui.options.touch_offsets()[index], [20., 20.]);
+        gui.release();
+    }
     // Reset is its own button below the controls.
     let reset = buttons(&gui, 320., 240.)
         .into_iter()
@@ -2068,4 +2331,258 @@ fn touch_layout_editor_moves_its_controls() {
         ),
         Some(Action::TouchLayoutReset)
     );
+    let snap = buttons(&gui, 320., 240.)
+        .into_iter()
+        .find(|button| button.action == Action::TouchLayoutSnap)
+        .unwrap();
+    assert!(snap.label.starts_with("Snap: "));
+}
+
+#[test]
+fn touch_walk_zone_view_and_option_rows() {
+    let mut gui = Gui::new(true);
+    gui.screen = Screen::TouchLayout;
+    gui.layout_view = super::LayoutView::Zone;
+    let size = (320, 240);
+    let (w, h) = (320., 240.);
+    // Zone view shows no movable buttons, and its view tab is labelled.
+    assert!(!super::layout::editor_visible(
+        crate::settings::TouchMode::Crosshair,
+        super::LayoutView::Zone,
+        0
+    ));
+    let view = buttons(&gui, w, h)
+        .into_iter()
+        .find(|b| b.action == Action::TouchLayoutView(super::LayoutView::Zone))
+        .expect("Walk Zone tab");
+    assert_eq!(view.label, "[Walk Zone]");
+    // Defaults: bottom-left 40% x 50%.
+    assert_eq!(
+        super::layout::walk_zone_rect((w, h), &gui.options),
+        [0., 120., 128., 120.]
+    );
+    let (right, _) = super::layout::zone_handles([0., 120., 128., 120.]);
+    let grab = [right[0] + right[2] / 2., right[1] + right[3] / 2.];
+    assert_eq!(gui.click(grab, size), None);
+    assert_eq!(gui.layout_zone_drag, Some(super::ZoneEdge::Width));
+    gui.drag([200., 200.], size);
+    assert_eq!(gui.options.touch_walk_width, 50, "width clamps to 50%");
+    gui.release();
+    assert!(gui.layout_zone_drag.is_none());
+    // Drag the top edge down to 25% from the top => 75% height.
+    let zone = super::layout::walk_zone_rect((w, h), &gui.options);
+    let (_, top) = super::layout::zone_handles(zone);
+    let grab = [top[0] + top[2] / 2., top[1] + top[3] / 2.];
+    assert_eq!(gui.click(grab, size), None);
+    assert_eq!(gui.layout_zone_drag, Some(super::ZoneEdge::Height));
+    gui.drag([grab[0], 60.], size);
+    assert_eq!(gui.options.touch_walk_height, 75);
+    gui.release();
+    // The Touch page exposes both sliders as ordinary setting rows.
+    gui.screen = Screen::Options;
+    gui.options_tab = super::TOUCH_TAB;
+    let rows = buttons(&gui, 320., 360.);
+    assert!(rows.iter().any(|b| b.action == Action::Change(crate::settings::Setting::TouchWalkWidth)));
+    assert!(rows.iter().any(|b| b.action == Action::Change(crate::settings::Setting::TouchWalkHeight)));
+    // Reset restores the conservative defaults.
+    gui.options.reset_touch_layout();
+    assert_eq!(gui.options.touch_walk_width, 40);
+    assert_eq!(gui.options.touch_walk_height, 50);
+}
+#[test]
+fn multiplayer_intro_offers_username_and_close() {
+    let mut gui = Gui::new(true);
+    gui.screen = Screen::MultiplayerIntro;
+    let entries = buttons(&gui, 320., 240.);
+    assert!(entries.iter().any(|b| b.action == Action::MultiplayerIntroClose));
+    assert!(entries.iter().any(|b| b.action == Action::MultiplayerIntroSetUsername));
+    let close = entries
+        .iter()
+        .find(|b| b.action == Action::MultiplayerIntroClose)
+        .unwrap()
+        .rect;
+    assert_eq!(
+        gui.click([close[0] + 2., close[1] + 2.], (320, 240)),
+        Some(Action::MultiplayerIntroClose)
+    );
+    gui.screen = Screen::MultiplayerIntro;
+    gui.edit_username();
+    assert_eq!(gui.username_return, Screen::MultiplayerIntro);
+    assert_eq!(gui.screen, Screen::Username);
+    gui.input = "NewPlayer".into();
+    gui.finish_username(true);
+    assert_eq!(gui.screen, Screen::Multiplayer);
+    assert_eq!(gui.options.username, "NewPlayer");
+    gui.screen = Screen::MultiplayerIntro;
+    gui.edit_username();
+    gui.finish_username(false);
+    assert_eq!(gui.screen, Screen::MultiplayerIntro);
+}
+
+#[test]
+fn touch_circle_row_has_toggle_and_wrench_on_a_later_page() {
+    use super::*;
+    use crate::settings::Setting;
+    let size = (320, 240);
+    let mut gui = Gui::new(true);
+    gui.screen = Screen::Options;
+    gui.options_tab = super::TOUCH_TAB;
+    gui.options_page = 0;
+    let first = buttons(&gui, 320., 240.);
+    assert!(
+        !first
+            .iter()
+            .any(|b| b.action == Action::Change(Setting::TouchCircle))
+    );
+    gui.options_page = 1;
+    let second = buttons(&gui, 320., 240.);
+    let row = second
+        .iter()
+        .find(|b| b.action == Action::Change(Setting::TouchCircle))
+        .expect("Touch Circle row");
+    assert_eq!(row.label, "Touch Circle");
+    let wrench = second
+        .iter()
+        .find(|b| b.action == Action::TouchCircleSettings)
+        .expect("wrench button");
+    assert!(wrench.rect[0] > row.rect[0] + row.rect[2]);
+    assert!(row.rect[2] < 200.);
+    let scale = gui_size(size).0;
+    let click = |gui: &mut Gui, rect: [f32; 4]| {
+        gui.click(
+            [
+                (rect[0] + rect[2] / 2.) * scale,
+                (rect[1] + rect[3] / 2.) * scale,
+            ],
+            size,
+        )
+    };
+    assert_eq!(
+        click(&mut gui, row.rect),
+        Some(Action::Change(Setting::TouchCircle))
+    );
+    assert_eq!(
+        click(&mut gui, wrench.rect),
+        Some(Action::TouchCircleSettings)
+    );
+}
+
+#[test]
+fn touch_circle_settings_screen_has_bounded_sliders_preview_and_reset() {
+    use super::*;
+    use crate::settings::Setting;
+    let size = (320, 240);
+    let scale = gui_size(size).0;
+    let mut gui = Gui::new(true);
+    gui.screen = Screen::TouchCircle;
+    let entries = buttons(&gui, 320., 240.);
+    let slider = entries
+        .iter()
+        .find(|b| b.action == Action::Change(Setting::TouchCircleSize))
+        .expect("size slider");
+    let opacity = entries
+        .iter()
+        .find(|b| b.action == Action::Change(Setting::TouchCircleOpacity))
+        .expect("opacity slider");
+    assert!(slider.label.starts_with("Circle Size: "));
+    assert!(opacity.label.starts_with("Circle Opacity: "));
+    assert!(entries.iter().any(|b| b.action == Action::TouchCircleReset));
+    assert!(entries.iter().any(|b| b.action == Action::SettingsDone));
+    // Slider hit-testing returns SetSlider and drag state; the extreme left
+    // and right map to the documented bounds.
+    let click_at = |gui: &mut Gui, y: f32, x: f32| {
+        gui.click([x * scale, y * scale], size)
+    };
+    let y = slider.rect[1] + slider.rect[3] / 2.;
+    let left = click_at(&mut gui, y, slider.rect[0] + 1.);
+    let right = click_at(&mut gui, y, slider.rect[0] + slider.rect[2] - 1.);
+    match left {
+        Some(Action::SetSlider(Setting::TouchCircleSize, v)) => assert!(v < 0.02),
+        other => panic!("unexpected left slider action: {other:?}"),
+    }
+    match right {
+        Some(Action::SetSlider(Setting::TouchCircleSize, v)) => assert!(v > 0.98),
+        other => panic!("unexpected right slider action: {other:?}"),
+    }
+    gui.options.set_slider(Setting::TouchCircleSize, 1.);
+    assert_eq!(gui.options.touch_circle_size, 200);
+    gui.options.set_slider(Setting::TouchCircleOpacity, 0.);
+    assert_eq!(gui.options.touch_circle_opacity, 25);
+    // Every preview setting renders without producing invalid geometry.
+    let (_, logical) = gui_size(size);
+    let mut b = Builder {
+        mesh: Mesh::default(),
+        scale,
+        glyph_widths: &[6; 256],
+    };
+    crate::ui::hud::touch_circle(
+        &mut b,
+        [logical.0 / 2., 80.],
+        crate::ui::hud::touch_circle_diameter(gui.options.touch_circle_size),
+        0.75,
+        f32::from(gui.options.touch_circle_opacity) / 100.,
+    );
+    assert!(b
+        .mesh
+        .vertices
+        .iter()
+        .all(|v| v.position.iter().all(|p| p.is_finite())));
+}
+
+#[test]
+fn intro_username_editor_starts_empty_and_rejects_default_name() {
+    use super::*;
+    let mut gui = Gui::new(true);
+    gui.screen = Screen::MultiplayerIntro;
+    gui.edit_username();
+    assert_eq!(gui.screen, Screen::Username);
+    assert!(gui.input.is_empty());
+    gui.input = "Player".into();
+    gui.finish_username(true);
+    assert_eq!(gui.screen, Screen::Username);
+    assert!(gui.username_notice.contains("Pick a username"));
+    gui.input = "FriendName".into();
+    gui.finish_username(true);
+    assert_eq!(gui.screen, Screen::Multiplayer);
+    assert_eq!(gui.options.username, "FriendName");
+    // Cancel from the intro editor returns to the welcome, not the server list.
+    gui.screen = Screen::MultiplayerIntro;
+    gui.edit_username();
+    gui.finish_username(false);
+    assert_eq!(gui.screen, Screen::MultiplayerIntro);
+}
+
+#[test]
+fn touch_circle_settings_screen_draws_at_every_size_and_opacity() {
+    use super::*;
+    let widths = [6; 256];
+    for (size, pct, opacity) in [
+        ((320, 240), 50, 25),
+        ((320, 240), 100, 100),
+        ((320, 240), 200, 100),
+        ((960, 540), 150, 60),
+        ((2400, 1080), 100, 80),
+    ] {
+        let mut gui = Gui::new(true);
+        gui.screen = Screen::TouchCircle;
+        gui.options.touch_circle_size = pct;
+        gui.options.touch_circle_opacity = opacity;
+        let mesh = gui.build(size, [0., 0.], &widths, None);
+        assert!(!mesh.vertices.is_empty());
+        assert!(mesh
+            .vertices
+            .iter()
+            .all(|v| v.position.iter().all(|p| p.is_finite())));
+    }
+    // The Options row with a toggle box + wrench renders on both pages too.
+    let mut gui = Gui::new(true);
+    gui.open_options();
+    gui.options_category(TOUCH_TAB);
+    gui.options_page = 1;
+    let mesh = gui.build((320, 240), [0., 0.], &widths, None);
+    assert!(mesh
+        .vertices
+        .iter()
+        .all(|v| v.position.iter().all(|p| p.is_finite())));
+    assert!(!mesh.vertices.is_empty());
 }

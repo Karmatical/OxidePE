@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// OxidePE Android port revision shown on the title screen.
+const REVISION: &str = "14";
+
+
 impl Gui {
     /// A GuiTextField: A0A0A0 round black, the text in E0E0E0 with the cursor blinking.
     fn text_field(&self, b: &mut Builder<'_>, x: f32, y: f32, text: &str, focused: bool) {
@@ -243,6 +247,7 @@ impl Gui {
             Screen::Main
                 | Screen::LoginSettings
                 | Screen::Multiplayer
+                | Screen::MultiplayerIntro
                 | Screen::DirectConnect
                 | Screen::EditServer
                 | Screen::DeleteServer
@@ -267,8 +272,10 @@ impl Gui {
                     | Screen::Credits
                     | Screen::LogoText
                     | Screen::PetName
+                    | Screen::Username
                     | Screen::Performance
                     | Screen::TouchLayout
+                    | Screen::TouchCircle
                     | Screen::Controls
             ) && self.options_parent == Screen::Main);
         if self.options.menu_background == crate::settings::MenuBackground::Panorama && dirt {
@@ -297,8 +304,10 @@ impl Gui {
                 | Screen::Credits
                 | Screen::LogoText
                 | Screen::PetName
+                | Screen::Username
                 | Screen::Performance
                 | Screen::TouchLayout
+                | Screen::TouchCircle
                 | Screen::Controls
                 | Screen::Statistics
                 | Screen::Achievements
@@ -329,6 +338,7 @@ impl Gui {
             Screen::Main => self.draw_main_menu(b, w, h),
             Screen::Credits => self.draw_credits(b, w),
             Screen::Multiplayer => self.draw_server_list(b, w, h),
+            Screen::MultiplayerIntro => self.draw_multiplayer_intro(b, w, h),
             Screen::SaveLogin => self.draw_save_login(b, w),
             Screen::LoginSettings => self.draw_login_settings(b, w, h),
             Screen::DeleteServer => self.draw_delete_server(b, w),
@@ -340,6 +350,7 @@ impl Gui {
             Screen::Pause => self.draw_pause(b, w, h),
             Screen::LogoText => self.draw_logo_text(b, w),
             Screen::PetName => self.draw_pet_name(b, w),
+            Screen::Username => self.draw_username(b, w, h),
             Screen::Waypoints => self.draw_waypoints(b, w),
             Screen::AddWaypoint => {
                 b.center("Add Waypoint", w / 2., 48., [1.; 3]);
@@ -351,6 +362,7 @@ impl Gui {
             }
             Screen::Options | Screen::Performance => self.draw_options(b, w, h),
             Screen::TouchLayout => self.draw_touch_layout(b, w, h),
+            Screen::TouchCircle => self.draw_touch_circle(b, w, h),
             Screen::VideoSettings
             | Screen::MultiplayerSettings
             | Screen::OxideSettings
@@ -500,7 +512,9 @@ impl Gui {
         }
         let version = concat!("[OxidePE] v", env!("CARGO_PKG_VERSION"), " - PE (", env!("PE_VERSION"), ")");
         let copyright = "Not affiliated with Mojang AB";
+        let revision = format!("Revision {REVISION}");
         b.text("Minecraft Beta 1.7.3", 2., 2., [0.5; 3]);
+        b.text(&revision, w - b.width(&revision) - 2., 2., [0.75, 0.75, 0.75]);
         b.text(version, 2., h - 10., [0.5; 3]);
         b.text(copyright, w - b.width(copyright) - 2., h - 10., [1.; 3]);
     }
@@ -513,6 +527,34 @@ impl Gui {
         b.center("Rei's Minimap by ReiFNSK", x, 168., [1.; 3]);
         b.center("Minecraft Beta 1.7.3 by Mojang", x, 179., [1.; 3]);
         b.center("Music by C418", x, 190., [1.; 3]);
+    }
+
+    /// First-run multiplayer welcome: explains offline usernames before the
+    /// server list, without shoving the keyboard in the player's face.
+    fn draw_multiplayer_intro(&self, b: &mut Builder<'_>, w: f32, h: f32) {
+        let [x, y, width, height] = layout::intro_panel(w, h);
+        b.solid([x - 1., y - 1., width + 2., height + 2.], [0.55; 3]);
+        b.solid([x, y, width, height], [0.09, 0.11, 0.15]);
+        let center = x + width / 2.;
+        b.center("Play Multiplayer", center, y + 8., [1., 1., 160. / 255.]);
+        for (row, line) in [
+            "Multiplayer uses offline accounts.",
+            "Pick a unique username so other players",
+            "know you. You can change it later in",
+            "Multiplayer Settings.",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let line = fit(line, b, width - 20.);
+            b.text(&line, x + 10., y + 26. + row as f32 * 10., [0.88; 3]);
+        }
+        b.center(
+            &format!("Current username: {}", self.options.username),
+            center,
+            y + 76.,
+            [0.65; 3],
+        );
     }
 
     fn draw_server_list(&self, b: &mut Builder<'_>, w: f32, h: f32) {
@@ -863,6 +905,34 @@ impl Gui {
         b.center(codes.trim_end(), w / 2., 164., [1.; 3]);
     }
 
+    fn draw_username(&self, b: &mut Builder<'_>, w: f32, h: f32) {
+        b.center("Username", w / 2., 20., [1.; 3]);
+        b.center(
+            "The name multiplayer joins with",
+            w / 2.,
+            40.,
+            [0.8; 3],
+        );
+        b.text(
+            "1-16 letters, numbers or _",
+            w / 2. - 100.,
+            108.,
+            [0.75; 3],
+        );
+        self.text_field(b, w / 2. - 100., 124., &self.input, true);
+        if !self.username_notice.is_empty() {
+            b.center(&self.username_notice, w / 2., 152., [1., 0.55, 0.55]);
+        } else {
+            b.center(
+                &format!("Current: {}", self.options.username),
+                w / 2.,
+                152.,
+                [0.75; 3],
+            );
+        }
+        let _ = h;
+    }
+
     fn draw_logo_text(&self, b: &mut Builder<'_>, w: f32) {
         b.center("Classic 3D Logo Text", w / 2., 20., [1.; 3]);
         classic_logo(b, w, &crate::settings::logo_text(&self.input));
@@ -931,7 +1001,11 @@ impl Gui {
     fn draw_options(&self, b: &mut Builder<'_>, w: f32, h: f32) {
         self.draw_options_frame(b, w, h);
         if self.screen == Screen::Options && self.options_tab == TEXTURE_PACKS_TAB {
-            self.draw_pack_list_in_panel(b, w, h);
+            if self.managing_packs {
+                self.draw_pack_manage_in_panel(b, w, h);
+            } else {
+                self.draw_pack_list_in_panel(b, w, h);
+            }
             return;
         }
         if self.screen != Screen::Performance {
@@ -943,10 +1017,84 @@ impl Gui {
         }
     }
 
+    /// Touch Circle preview and its two sliders (drawn in `draw_buttons`).
+    fn draw_touch_circle(&self, b: &mut Builder<'_>, w: f32, h: f32) {
+        let top = layout::touch_circle_top(h);
+        b.center("Touch Circle", w / 2., top, [1.; 3]);
+        let center = layout::touch_circle_preview(w, h);
+        crate::ui::hud::touch_circle(
+            b,
+            center,
+            crate::ui::hud::touch_circle_diameter(self.options.touch_circle_size),
+            0.,
+            f32::from(self.options.touch_circle_opacity) / 100.,
+        );
+        b.center(
+            &fit(
+                "Appears where you touch the world while playing",
+                b,
+                w - 16.,
+            ),
+            w / 2.,
+            top + 124.,
+            [0.75; 3],
+        );
+    }
+
     fn draw_touch_layout(&self, b: &mut Builder<'_>, w: f32, h: f32) {
         b.center("Change Layout", w / 2., 14., [1.; 3]);
+        if self.layout_view == LayoutView::Zone {
+            b.center(
+                "Drag the right/top grip to resize the bottom-left walk area",
+                w / 2.,
+                26.,
+                [0.75; 3],
+            );
+            let [x, y, width, height] = layout::walk_zone_rect((w, h), &self.options);
+            b.alpha([x, y, width, height], [0.15, 0.35, 0.55], 0.38);
+            for edge in [
+                [x, y, width, 1.],
+                [x, y + height - 1., width, 1.],
+                [x, y, 1., height],
+                [x + width - 1., y, 1., height],
+            ] {
+                b.alpha(edge, [1.; 3], 0.55);
+            }
+            let (right, top) = layout::zone_handles([x, y, width, height]);
+            for (rect, edge) in [
+                (right, crate::ui::gui::ZoneEdge::Width),
+                (top, crate::ui::gui::ZoneEdge::Height),
+            ] {
+                let lit = self.layout_zone_drag == Some(edge);
+                b.alpha(
+                    rect,
+                    if lit { [0.75, 0.45, 0.2] } else { [0.4; 3] },
+                    if lit { 0.9 } else { 0.6 },
+                );
+            }
+            b.center(
+                "Walk Zone",
+                x + width / 2.,
+                y + height / 2. - 8.,
+                [1.; 3],
+            );
+            b.center(
+                &format!(
+                    "{}% wide x {}% high",
+                    self.options.touch_walk_width, self.options.touch_walk_height
+                ),
+                x + width / 2.,
+                y + height / 2. + 4.,
+                [0.85; 3],
+            );
+            return;
+        }
         b.center(
-            "Drag each control where you want it in the game",
+            if self.layout_view == LayoutView::Minimap {
+                "Drag the minimap where you want it"
+            } else {
+                "Tap selects, drag moves; view tabs switch sets"
+            },
             w / 2.,
             26.,
             [0.75; 3],
@@ -957,11 +1105,22 @@ impl Gui {
             .zip(rects)
             .enumerate()
         {
-            let lit = self.layout_drag.is_some_and(|(drag, _)| drag == index);
+            if !layout::editor_visible(self.options.touch_mode, self.layout_view, index) {
+                continue;
+            }
+            let dragging = self.layout_drag.is_some_and(|(drag, _)| drag == index);
+            let selected = self.layout_selected & (1 << index) != 0;
+            let lit = dragging || selected;
             let [x, y, width, height] = rect;
             b.alpha(
                 [x, y, width, height],
-                if lit { [0.55; 3] } else { [0.; 3] },
+                if dragging {
+                    [0.65, 0.45, 0.2]
+                } else if selected {
+                    [0.25, 0.45, 0.65]
+                } else {
+                    [0.; 3]
+                },
                 if lit { 0.55 } else { 0.35 },
             );
             for edge in [
@@ -970,7 +1129,7 @@ impl Gui {
                 [x, y, 1., height],
                 [x + width - 1., y, 1., height],
             ] {
-                b.alpha(edge, [1.; 3], 0.5);
+                b.alpha(edge, [1.; 3], if lit { 0.8 } else { 0.5 });
             }
             b.center(label, x + width / 2., y + height / 2. - 4., [1.; 3]);
         }
@@ -1091,6 +1250,8 @@ impl Gui {
         crate::menus::worlds(b, &l, self.list.scrolled, &self.world_rows, self.selected);
         if !self.settings_error.is_empty() {
             b.center(&self.settings_error, w / 2., h - 64., [1., 0.4, 0.4]);
+        } else if !self.world_notice.is_empty() {
+            b.center(&self.world_notice, w / 2., h - 64., [0.55, 1., 0.55]);
         }
         let _ = pw;
     }
@@ -1103,10 +1264,48 @@ impl Gui {
             px + 2.,
             py + 30.,
             pw - 4.,
-            ph - 30. - 34.,
+            ph - 30. - 64.,
             self.packs.len(),
         );
         crate::menus::texture_packs(b, &l, self.list.scrolled, &self.packs, self.selected);
+        if !self.settings_error.is_empty() {
+            b.text(
+                &fit(&self.settings_error, b, pw - 12.),
+                px + 6.,
+                py + ph - 42.,
+                [1., 0.4, 0.4],
+            );
+        }
+    }
+
+    /// The Texture Packs manager: player-imported packs with a Delete button on
+    /// each row, or a note when there is nothing to manage.
+    fn draw_pack_manage_in_panel(&self, b: &mut Builder<'_>, w: f32, h: f32) {
+        let [px, py, pw, ph] = layout::options_panel(w, h);
+        let entries = layout::user_pack_indices(self);
+        let pages = entries
+            .len()
+            .div_ceil(crate::ui::gui::PACK_MANAGE_ROWS)
+            .max(1);
+        let page = self.pack_manage_page.min(pages - 1);
+        if entries.is_empty() {
+            b.center("No imported texture packs", px + pw / 2., py + 48., [0.8; 3]);
+        }
+        for (row, index) in entries
+            .iter()
+            .skip(page * crate::ui::gui::PACK_MANAGE_ROWS)
+            .take(crate::ui::gui::PACK_MANAGE_ROWS)
+            .enumerate()
+        {
+            if let Some(pack) = self.packs.get(*index) {
+                let name = fit(&pack.name, b, pw - 90.);
+                b.text(&name, px + 6., py + 38. + row as f32 * 26., [1.; 3]);
+            }
+        }
+        if pages > 1 {
+            let label = format!("{} / {pages}", page + 1);
+            b.center(&label, px + pw / 2., py + ph - 50., [0.75; 3]);
+        }
         if !self.settings_error.is_empty() {
             b.text(
                 &fit(&self.settings_error, b, pw - 12.),
@@ -1249,6 +1448,18 @@ impl Gui {
             };
             if self.screen == Screen::Main {
                 draw_main_menu_quad(b, &button, mouse);
+            } else if button.action
+                == Action::Change(crate::settings::Setting::TouchCircle)
+            {
+                draw_toggle_row(
+                    b,
+                    &button,
+                    mouse,
+                    self.options.touch_circle,
+                );
+            } else if button.action == Action::TouchCircleSettings {
+                draw_button(b, &button, mouse, None, None);
+                draw_wrench(b, button.rect, inside(mouse, button.rect));
             } else if let Action::OpenCredit(url) = button.action {
                 let [x, y, width, _] = button.rect;
                 let center = x + width / 2.;
@@ -1586,3 +1797,95 @@ fn item_option_tip(action: Action) -> Option<&'static [&'static str]> {
         _ => return None,
     })
 }
+
+/// An Options row with a real checkbox: its label sits on the left and the
+/// box on the right. Clicking anywhere on the row toggles it.
+fn draw_toggle_row(b: &mut Builder<'_>, button: &Button, mouse: [f32; 2], checked: bool) {
+    let hover = button.enabled && inside(mouse, button.rect);
+    let [x, y, bw, bh] = button.rect;
+    let sy = if !button.enabled {
+        46.
+    } else if hover {
+        86.
+    } else {
+        66.
+    };
+    draw_button_body(b, [x, y, bw, bh], sy);
+    let color = if !button.enabled {
+        [160. / 255.; 3]
+    } else if hover {
+        [1., 1., 160. / 255.]
+    } else {
+        [224. / 255.; 3]
+    };
+    let label = fit(&button.label, b, (bw - 46.).max(1.));
+    b.text(&label, x + 8., y + ((bh - 8.) / 2.).floor(), color);
+    let side = 16.;
+    let bx = x + bw - side - 6.;
+    let by = y + (bh - side) / 2.;
+    // A 1-px pale frame with a dark well inside, and a tick when enabled.
+    b.solid([bx - 1., by - 1., side + 2., side + 2.], [0.72; 3]);
+    b.solid([bx, by, side, side], [0.12; 3]);
+    if checked {
+        b.solid([bx + 2., by + 2., side - 4., side - 4.], [0.22, 0.55, 0.30]);
+        let tick = if hover { [1.; 3] } else { [0.92; 3] };
+        gui_line(b, [bx + 3.5, by + 8.], [bx + 6.5, by + 11.], 2., tick);
+        gui_line(b, [bx + 6.5, by + 11.], [bx + 12.5, by + 4.5], 2., tick);
+    }
+}
+
+/// A small open-ended wrench: the "configure this setting" button beside the
+/// Touch Circle checkbox. Tooltips are not used here, so the icon is enough.
+fn draw_wrench(b: &mut Builder<'_>, [x, y, w, _]: [f32; 4], hover: bool) {
+    let color = if hover {
+        [1., 1., 160. / 255.]
+    } else {
+        [0.82; 3]
+    };
+    let head = [x + w * 0.53, y + w * 0.48];
+    let d = [std::f32::consts::FRAC_1_SQRT_2, -std::f32::consts::FRAC_1_SQRT_2];
+    let p = [d[1], -d[0]];
+    let arm = w * 0.18;
+    let reach = w * 0.17;
+    let handle = w * 0.42;
+    let at = |base: [f32; 2], axis: [f32; 2], amount: f32| {
+        [base[0] + axis[0] * amount, base[1] + axis[1] * amount]
+    };
+    // Handle from the lower-left to the head.
+    let start = at(head, d, -handle);
+    gui_line(b, start, head, w * 0.14, color);
+    // U-shaped open jaw: base across the handle axis, two prongs forward.
+    let low = at(head, p, -arm);
+    let high = at(head, p, arm);
+    gui_line(b, low, high, w * 0.14, color);
+    gui_line(b, low, at(low, d, reach), w * 0.13, color);
+    gui_line(b, high, at(high, d, reach), w * 0.13, color);
+}
+
+/// An opaque line in GUI pixels, for the wrench and checkbox tick.
+fn gui_line(
+    b: &mut Builder<'_>,
+    start: [f32; 2],
+    end: [f32; 2],
+    thickness: f32,
+    color: [f32; 3],
+) {
+    let delta = [end[0] - start[0], end[1] - start[1]];
+    let length = delta[0].hypot(delta[1]).max(1e-3);
+    let normal = [
+        -delta[1] / length * thickness * 0.5,
+        delta[0] / length * thickness * 0.5,
+    ];
+    let at = |point: [f32; 2], side: f32| {
+        [
+            point[0] + normal[0] * side,
+            point[1] + normal[1] * side,
+        ]
+    };
+    b.alpha_corners(
+        [at(start, -1.), at(start, 1.), at(end, 1.), at(end, -1.)],
+        color,
+        1.,
+    );
+}
+

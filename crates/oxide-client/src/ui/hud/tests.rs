@@ -418,3 +418,129 @@ fn font_mapping_includes_accents() {
     assert_eq!(super::font_glyph('`'), None);
     assert_eq!(super::font_glyph('§'), None);
 }
+
+/// Build a touch-circle mesh at `scale` and return it for inspection.
+fn touch_circle_mesh(center: [f32; 2], diameter: f32, fill: f32, opacity: f32, scale: f32) -> super::Mesh {
+    let widths = [6; 256];
+    let mut b = super::Builder {
+        mesh: super::Mesh::default(),
+        scale,
+        glyph_widths: &widths,
+    };
+    super::touch_circle(&mut b, center, diameter, fill, opacity);
+    b.mesh
+}
+
+#[test]
+fn touch_circle_matches_bedrock_geometry() {
+    use super::*;
+    // Measured from Bedrock on a 2800x1260 screen at GUI scale 6: 280 px
+    // outer diameter, 7 px line, 2 1/3 hotbar slots wide.
+    assert!((TOUCH_CIRCLE_DIAMETER_GUI - 46.6667).abs() < 0.01);
+    assert!((touch_circle_diameter(100) * 6. - 280.).abs() < 0.1);
+    assert!((touch_circle_diameter(100) / 20. - 2.3333).abs() < 0.01);
+    assert!((touch_circle_diameter(50) - TOUCH_CIRCLE_DIAMETER_GUI / 2.).abs() < 0.001);
+    assert!((touch_circle_diameter(200) - TOUCH_CIRCLE_DIAMETER_GUI * 2.).abs() < 0.001);
+    // Corrupt or out-of-range percentages stay within the supported range.
+    assert_eq!(touch_circle_diameter(0), touch_circle_diameter(50));
+    assert_eq!(touch_circle_diameter(255), touch_circle_diameter(200));
+    // Ring-only mesh: outer and inner vertices give the line width, and every
+    // vertex carries the authentic ring alpha multiplied by opacity.
+    let mesh = touch_circle_mesh([100., 80.], touch_circle_diameter(100), 0., 1., 1.);
+    assert_eq!(mesh.vertices.len(), TOUCH_CIRCLE_SEGMENTS * 4);
+    let radii: Vec<f32> = mesh
+        .vertices
+        .iter()
+        .map(|v| (v.position[0] - 100.).hypot(v.position[1] - 80.))
+        .collect();
+    let outer = radii.iter().copied().fold(0., f32::max);
+    let inner = radii.iter().copied().fold(f32::MAX, f32::min);
+    assert!((outer - TOUCH_CIRCLE_DIAMETER_GUI / 2.).abs() < 0.001);
+    assert!((outer - inner - TOUCH_CIRCLE_LINE_GUI).abs() < 0.001);
+    assert!(mesh
+        .vertices
+        .iter()
+        .all(|v| (v.shade - TOUCH_CIRCLE_RING_ALPHA).abs() < 0.001));
+    assert!(mesh.vertices.iter().all(|v| v.position.iter().all(|p| p.is_finite())));
+}
+
+#[test]
+fn touch_circle_scales_with_gui_on_phones_and_tablets() {
+    use super::*;
+    let slot = 20.;
+    for scale in [1f32, 2., 3., 4., 5., 6., 7., 8.] {
+        let center = [160.5, 120.25];
+        let mesh = touch_circle_mesh(center, touch_circle_diameter(100), 0., 0.8, scale);
+        let xs: Vec<f32> = mesh.vertices.iter().map(|v| v.position[0]).collect();
+        let ys: Vec<f32> = mesh.vertices.iter().map(|v| v.position[1]).collect();
+        let width = xs.iter().copied().fold(f32::MIN, f32::max)
+            - xs.iter().copied().fold(f32::MAX, f32::min);
+        let height = ys.iter().copied().fold(f32::MIN, f32::max)
+            - ys.iter().copied().fold(f32::MAX, f32::min);
+        let diameter = touch_circle_diameter(100) * scale;
+        assert!((width - diameter).abs() < 0.05, "scale {scale} width {width}");
+        assert!((height - diameter).abs() < 0.05, "scale {scale} height {height}");
+        // The circle stays the same fraction of a hotbar slot at every scale.
+        assert!((width / (slot * scale) - 2.3333).abs() < 0.01);
+        // Centred exactly on the finger.
+        let cx = (xs.iter().copied().fold(f32::MIN, f32::max)
+            + xs.iter().copied().fold(f32::MAX, f32::min))
+            / 2.;
+        assert!((cx - center[0] * scale).abs() < 0.05);
+        assert!(mesh.vertices.iter().all(|v| (v.shade - TOUCH_CIRCLE_RING_ALPHA * 0.8).abs() < 0.001));
+    }
+}
+
+#[test]
+fn touch_circle_mining_fill_grows_and_clamps() {
+    use super::*;
+    let diameter = touch_circle_diameter(100);
+    let ring = touch_circle_mesh([50., 50.], diameter, 0., 1., 1.).vertices.len();
+    let half = touch_circle_mesh([50., 50.], diameter, 0.5, 1., 1.).vertices.len();
+    let full = touch_circle_mesh([50., 50.], diameter, 1., 1., 1.).vertices.len();
+    assert_eq!(ring, TOUCH_CIRCLE_SEGMENTS * 4);
+    assert_eq!(half, ring * 2);
+    assert_eq!(full, ring * 2);
+    // Out-of-range or non-finite progress behaves like 0 or 1, never NaN.
+    assert_eq!(touch_circle_mesh([50., 50.], diameter, -2., 1., 1.).vertices.len(), ring);
+    assert_eq!(touch_circle_mesh([50., 50.], diameter, f32::NAN, 1., 1.).vertices.len(), ring);
+    assert_eq!(touch_circle_mesh([50., 50.], diameter, 99., 1., 1.).vertices.len(), full);
+    let mesh = touch_circle_mesh([50., 50.], diameter, 1., 1., 1.);
+    let outer = diameter / 2.;
+    let inner = outer - TOUCH_CIRCLE_LINE_GUI;
+    assert!(mesh.vertices.iter().all(|v| {
+        let r = (v.position[0] - 50.).hypot(v.position[1] - 50.);
+        r <= outer + 0.001
+    }));
+    assert!(mesh.vertices.iter().any(|v| (v.shade - TOUCH_CIRCLE_FILL_ALPHA).abs() < 0.001));
+    assert!(mesh.vertices.iter().any(|v| (v.shade - TOUCH_CIRCLE_RING_ALPHA).abs() < 0.001));
+    // A half-full fill reaches half of the inner rim, leaving the rim fixed.
+    let half_mesh = touch_circle_mesh([50., 50.], diameter, 0.5, 1., 1.);
+    let fill_max = half_mesh
+        .vertices
+        .iter()
+        .filter(|v| (v.shade - TOUCH_CIRCLE_FILL_ALPHA).abs() < 0.001)
+        .map(|v| (v.position[0] - 50.).hypot(v.position[1] - 50.))
+        .fold(0., f32::max);
+    assert!((fill_max - inner * 0.5).abs() < 0.01);
+}
+
+#[test]
+fn touch_circle_ignores_bad_inputs_and_never_emits_non_finite_vertices() {
+    use super::*;
+    for (center, diameter, opacity) in [
+        ([f32::NAN, 10.], 40., 1.),
+        ([10., f32::INFINITY], 40., 1.),
+        ([10., 10.], f32::NAN, 1.),
+        ([10., 10.], -5., 1.),
+        ([10., 10.], 40., f32::NAN),
+        ([10., 10.], 40., 0.),
+    ] {
+        assert!(touch_circle_mesh(center, diameter, 0., opacity, 2.).vertices.is_empty());
+    }
+    // Extreme sizes clamp and still produce finite vertices.
+    let mesh = touch_circle_mesh([10., 10.], 1e9, 2., 5., 3.);
+    assert!(!mesh.vertices.is_empty());
+    assert!(mesh.vertices.iter().all(|v| v.position.iter().all(|p| p.is_finite())));
+    assert!(mesh.vertices.iter().all(|v| (0. ..=1.).contains(&v.shade)));
+}

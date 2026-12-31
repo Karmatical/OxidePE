@@ -28,6 +28,20 @@ pub struct Atlas {
     pub missing_textures: bool,
 }
 
+/// Largest edge allowed for any layer of the UI texture array.
+///
+/// All UI layers must be resized to one common square before they are uploaded
+/// as a texture array. Without a ceiling, a single oversized HD UI image (for
+/// example a 1936x1936 title/mclogo.png in a Beta pack) makes every layer that
+/// size: 32 CPU layers plus 33 GPU layers at 1936x1936 need about 929 MB and
+/// can kill the app on Android. The UI grid is logically 256x256, so 512 (2x
+/// vanilla) on Android and 1024 (4x) elsewhere keeps HD UI packs while bounding
+/// the array.
+#[cfg(target_os = "android")]
+pub(crate) const MAX_UI_SIDE: u32 = 512;
+#[cfg(not(target_os = "android"))]
+pub(crate) const MAX_UI_SIDE: u32 = 1024;
+
 pub(crate) const UI_FILES: [&str; 24] = [
     "gui/gui.png",
     "gui/icons.png",
@@ -346,7 +360,7 @@ impl UiAssets {
             .map(|p| p.width().max(p.height()))
             .max()
             .unwrap_or(256)
-            .max(256);
+            .clamp(256, MAX_UI_SIDE);
         for pixels in &mut self.layers {
             if pixels.dimensions() != (side, side) {
                 *pixels = image::imageops::resize(
@@ -421,6 +435,15 @@ impl UiAssets {
             11 => self.cloud_size = [pixels.width(), pixels.height()],
             _ => {}
         }
+        // Cap each layer while loading, not only in normalize: packs with many
+        // oversized UI images must not accumulate hundreds of megabytes first.
+        let (width, height) = pixels.dimensions();
+        let side = width.max(height).min(MAX_UI_SIDE);
+        let pixels = if pixels.dimensions() == (side, side) {
+            pixels
+        } else {
+            image::imageops::resize(&pixels, side, side, image::imageops::FilterType::Nearest)
+        };
         self.layers[index] = pixels;
         if index == 3 {
             let image = image::imageops::resize(
@@ -1166,6 +1189,88 @@ fn thumbnail(image: &RgbaImage) -> RgbaImage {
 
 pub fn texture_pack_folder() -> PathBuf {
     crate::settings::root().join("texturepacks")
+}
+
+/// Turn a provider's display name into a safe `.zip` filename in the pack folder.
+fn pack_file_name(name: &str) -> String {
+    let base = name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control() && *c != ':' && *c != '*' && *c != '?' && *c != '"' && *c != '<' && *c != '>' && *c != '|')
+        .collect::<String>();
+    let mut base = base.trim().trim_matches('.').to_owned();
+    if base.is_empty() {
+        base = "Imported Pack".into();
+    }
+    if !base.to_ascii_lowercase().ends_with(".zip") {
+        base.push_str(".zip");
+    }
+    base
+}
+
+fn unique_pack_path(folder: &Path, name: &str) -> PathBuf {
+    let mut candidate = folder.join(name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let stem = name.strip_suffix(".zip").or_else(|| name.strip_suffix(".ZIP")).unwrap_or(name);
+    for n in 2..1000 {
+        candidate = folder.join(format!("{stem} ({n}).zip"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    folder.join(format!("{stem} (copy).zip"))
+}
+
+/// Validate a picked ZIP and copy it into the local texture pack folder.
+/// Returns the installed path; the temporary source is removed on success.
+pub fn install_picked_pack(source: &Path, display_name: &str) -> Result<PathBuf> {
+    let file = File::open(source).context("could not open the picked file")?;
+    let mut archive = zip::ZipArchive::new(file)
+        .context("the picked file is not a texture pack ZIP")?;
+    anyhow::ensure!(
+        archive.by_name("terrain.png").is_ok() || archive.by_name("pack.txt").is_ok(),
+        "the ZIP does not look like a Beta 1.7.3 texture pack"
+    );
+    drop(archive);
+    let folder = texture_pack_folder();
+    std::fs::create_dir_all(&folder)?;
+    let name = pack_file_name(display_name);
+    let destination = unique_pack_path(&folder, &name);
+    std::fs::copy(source, &destination)
+        .with_context(|| format!("could not copy pack to {}", destination.display()))?;
+    let _ = std::fs::remove_file(source);
+    Ok(destination)
+}
+
+/// Whether `path` is a player-added pack (not Default and not bundled).
+pub fn is_user_pack(path: &Path) -> bool {
+    if path.parent() != Some(texture_pack_folder().as_path())
+        || !path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+    {
+        return false;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if bundled_packs::find(path).is_some() {
+        return false;
+    }
+    true
+}
+
+/// Delete a user-added pack from the local texture pack folder.
+pub fn delete_pack(path: &Path) -> Result<()> {
+    anyhow::ensure!(
+        is_user_pack(path),
+        "only imported packs in the texturepacks folder can be deleted"
+    );
+    std::fs::remove_file(path)
+        .with_context(|| format!("could not delete {}", path.display()))?;
+    Ok(())
 }
 
 /// Whether a pack ZIP brings its own terrain atlas, so it can stand in for the default pack.

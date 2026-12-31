@@ -229,3 +229,47 @@ fn pumpkin_piston_and_dust_rules() {
         .is_some()
     );
 }
+
+#[test]
+fn touch_use_rules_distinguish_air_items_and_entity_interactions() {
+    use crate::entities::Kind;
+    for id in [261, 332, 344, 346, 333, 325, 326, 327, 335, 260, 282, 297, 319, 320, 322, 349, 350, 357] {
+        assert!(uses_item_in_air(id), "item {id} should use in air");
+    }
+    for id in [1, 259, 290, 295, 329, 351, 352, 359, 267, 256] {
+        assert!(!uses_item_in_air(id), "item {id} needs a block or entity");
+    }
+    // Boats and minecarts are entered/opened, not attacked.
+    assert!(uses_item_on_entity(&Kind::Object { kind: 1 }, 0, None));
+    for kind in 10..=12 {
+        assert!(uses_item_on_entity(&Kind::Object { kind }, 0, Some(267)));
+    }
+    // Cow + empty bucket; shears or dye on a sheep; bone/pork on a wolf.
+    assert!(uses_item_on_entity(&Kind::Mob(92), 0, Some(325)));
+    assert!(!uses_item_on_entity(&Kind::Mob(92), 0, Some(267)));
+    assert!(uses_item_on_entity(&Kind::Mob(91), 0, Some(359)));
+    assert!(uses_item_on_entity(&Kind::Mob(91), 0, Some(351)));
+    assert!(!uses_item_on_entity(&Kind::Mob(91), 0, Some(267)));
+    assert!(uses_item_on_entity(&Kind::Mob(95), 0, Some(352)));
+    assert!(uses_item_on_entity(&Kind::Mob(95), 0, Some(319)));
+    // Pig: saddle item or an already-saddled pig; a sword still attacks.
+    assert!(uses_item_on_entity(&Kind::Mob(90), 0, Some(329)));
+    assert!(uses_item_on_entity(&Kind::Mob(90), 1, Some(267)));
+    assert!(!uses_item_on_entity(&Kind::Mob(90), 0, Some(267)));
+    // Players and ordinary hostile mobs are always attacked on tap.
+    assert!(!uses_item_on_entity(&Kind::Player("Alex".into()), 0, Some(325)));
+    assert!(!uses_item_on_entity(&Kind::Mob(50), 0, Some(359)));
+    // View-aimed items fire at a tapped mob instead of punching it; buckets
+    // still get their entity interaction, and the crosshair shows for all
+    // items whose vanilla ray is the camera look.
+    for id in [261, 332, 344, 346] {
+        assert!(uses_item_at_view(id));
+        assert!(uses_camera_ray(id));
+    }
+    for id in [325, 326, 327, 333] {
+        assert!(!uses_item_at_view(id));
+        assert!(uses_camera_ray(id));
+    }
+    assert!(!uses_camera_ray(260));
+    assert!(!uses_item_at_view(260));
+}

@@ -2,11 +2,11 @@
 //! where it plays.
 
 pub mod audio_assets;
-#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 pub mod legacy_vorbis;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub mod sound_download;
 pub mod sound_rules;
-#[cfg(not(target_os = "android"))]
 pub mod spatial_audio;
 pub mod world_audio;
+#[cfg(target_os = "android")]
+pub mod android_output;

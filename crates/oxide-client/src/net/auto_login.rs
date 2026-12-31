@@ -380,16 +380,22 @@ mod platform {
         Ok(())
     }
 }
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod platform {
     use super::*;
+    #[cfg(target_os = "linux")]
     const PREFIX: &[u8] = b"linux-file-v1\0";
+    // Android keeps login-passwords.json in the app's private internal folder;
+    // the app sandbox and 0600 file mode protect it, as Linux's user data
+    // folder does. Base64 is only an encoding.
+    #[cfg(target_os = "android")]
+    const PREFIX: &[u8] = b"android-file-v1\0";
 
-    // File permissions protect this local storage; Base64 is only an encoding.
     pub fn seal(bytes: &[u8], _key: &[u8]) -> Result<Vec<u8>> {
         Ok([PREFIX, bytes].concat())
     }
     pub fn open(bytes: &[u8], _key: &[u8]) -> Result<Vec<u8>> {
+        #[cfg(target_os = "linux")]
         ensure!(
             bytes != b"secret-service-v1",
             "Save this server password again in Auto Login settings to replace the old keyring entry"
@@ -407,7 +413,7 @@ mod platform {
 #[path = "auto_login/keychain.rs"]
 mod platform;
 
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos", target_os = "android")))]
 mod platform {
     use super::*;
     pub fn seal(_bytes: &[u8], _key: &[u8]) -> Result<Vec<u8>> {

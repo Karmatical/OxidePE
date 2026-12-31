@@ -14,6 +14,22 @@ For the APKs check the
 
 ## Development (Linux)
 
+### Building the APK
+
+Requirements:
+- Rust with the Android targets (`rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android`)
+- Android NDK r25c, set as `ANDROID_NDK_HOME` or `ANDROID_NDK_ROOT` (or installed under `$ANDROID_HOME/ndk`). The armeabi-v7a target is built at API 19, and NDK r26 and newer no longer ship API 19 toolchains.
+- Android SDK build-tools and a platform, set as `ANDROID_HOME` or `ANDROID_SDK_ROOT`
+
+Run from the project root:
+```bash
+./scripts/build-android.sh
+```
+
+The script builds `arm64-v8a`, `armeabi-v7a`, `x86` and `x86_64`, aligns the
+libraries and signs `target/android/oxide-client-signed.apk` with a debug keystore.
+Uninstall any copy signed with a different key before installing a new build.
+
 ### For testing in a physical device
 
 Setup:
@@ -24,25 +40,14 @@ Setup:
 5. Then, enable **Developer Options > USB Debugging**
 6. Start the **ADB** Server by running `adb start-server` in linux
 7. Check if your device is infact connected using `adb devices`. This should output a list of connected devices.
-8. Generate a debug keystore
-   ```bash
-   keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-   ```
 
-Now for every build and test:
-1. Build the project
-2. Open terminal in the directory `(PROJECT ROOT)/target/android/`
-3. Inside this folder, check for the existence of `oxide-client.apk`, shouldn't this be case, redo the build
-4. Run this sequence of commands to produce a valid apk (or else ADB will fail at the install process due to invalid certificates):
-  ```bash
-     # Update the build-tools version to match your local Android SDK installation
-     TOOLS_DIR="\({ANDROID_HOME:-\)HOME/Android/Sdk}/build-tools/36.0.0"
-  
-     "\$TOOLS_DIR/zipalign" -p -f -v 4 oxide-client.apk oxide-client-aligned.apk && \
-     "\$TOOLS_DIR/apksigner" sign --ks debug.keystore --ks-pass pass:android --out oxide-client-signed.apk oxide-client-aligned.apk && \
-     adb install -r oxide-client-signed.apk
-  ```
-5. If everything works, it will perform a sucessful verification, push and your device will have a new application installed.
+Build and install:
+```bash
+./scripts/build-android.sh
+adb install -r target/android/oxide-client-signed.apk
+```
+
+If everything works, the device will have a new application installed.
 
 ## Credits
 

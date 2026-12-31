@@ -186,6 +186,7 @@ fn double_click_respects_metadata_and_timing() {
         inv.pointer_down_at(9, 0, false, now);
         inv.next_click().unwrap();
         inv.pointer_down_at(9, 0, false, now + Duration::from_millis(delay));
+        inv.pointer_up(0);
         while inv.next_click().is_some() {}
         assert_eq!(inv.cursor.map_or(0, |s| s.count), expected);
         assert_eq!(inv.slots[10].unwrap().count, 20);
@@ -419,10 +420,10 @@ fn right_drag_places_one_per_slot() {
     inv.pointer_move(5); // Stone is not a helmet.
     inv.pointer_up(0);
     finish_clicks(&mut inv, true);
-    assert_eq!(inv.slots[9].unwrap().count, 11);
-    assert!(inv.slots[10].is_none());
-    assert!(inv.slots[11].is_none());
-    assert!(inv.cursor.is_none());
+    assert_eq!(inv.slots[9].unwrap().count, 3);
+    assert_eq!(inv.slots[10].unwrap().count, 3);
+    assert_eq!(inv.slots[11].unwrap().count, 3);
+    assert_eq!(inv.cursor.unwrap().count, 2);
     inv.cursor = Some(ItemStack {
         id: 1,
         count: 2,
@@ -702,4 +703,106 @@ fn alpha_clicks_and_durability() {
     );
     inv.version = Default::default();
     assert_eq!(inv.max_damage(278), 1561);
+}
+#[test]
+fn left_drag_splits_stack_evenly_and_leaves_remainder() {
+    let mut inv = Inventory::default();
+    inv.open_player();
+    inv.cursor = Some(ItemStack {
+        id: 1,
+        count: 64,
+        damage: 0,
+    });
+    inv.pointer_down(9, 0, false);
+    inv.pointer_move(10);
+    inv.pointer_move(11);
+    inv.pointer_move(0); // Crafting output is not a drag target.
+    inv.pointer_move(5); // Wrong armor type is not a drag target.
+    inv.pointer_up(0);
+    finish_clicks(&mut inv, true);
+    assert_eq!(inv.slots[9].unwrap().count, 21);
+    assert_eq!(inv.slots[10].unwrap().count, 21);
+    assert_eq!(inv.slots[11].unwrap().count, 21);
+    assert_eq!(inv.cursor.unwrap().count, 1);
+    assert!(inv.slots[5].is_none());
+
+    // A partial stack only fills the room its target has.
+    inv.cursor = Some(ItemStack {
+        id: 1,
+        count: 10,
+        damage: 0,
+    });
+    inv.set_slot(
+        0,
+        20,
+        Some(ItemStack {
+            id: 1,
+            count: 60,
+            damage: 0,
+        }),
+    );
+    inv.pointer_down(20, 0, false);
+    inv.pointer_move(21);
+    inv.pointer_move(22);
+    inv.pointer_up(0);
+    finish_clicks(&mut inv, true);
+    assert_eq!(inv.slots[20].unwrap().count, 63);
+    assert_eq!(inv.slots[21].unwrap().count, 3);
+    assert_eq!(inv.slots[22].unwrap().count, 3);
+    assert_eq!(inv.cursor.unwrap().count, 1);
+}
+
+#[test]
+fn left_click_without_drag_still_places_whole_stack() {
+    let mut inv = Inventory::default();
+    inv.open_player();
+    inv.cursor = Some(ItemStack {
+        id: 1,
+        count: 10,
+        damage: 0,
+    });
+    inv.pointer_down(9, 0, false);
+    inv.pointer_up(0);
+    finish_clicks(&mut inv, true);
+    assert_eq!(inv.slots[9].unwrap().count, 10);
+    assert!(inv.cursor.is_none());
+}
+
+#[test]
+fn shift_click_equips_armor_and_moves_it_back() {
+    let mut inv = Inventory::default();
+    inv.open_player();
+    let helmet = Some(ItemStack {
+        id: 298,
+        count: 1,
+        damage: 0,
+    });
+    inv.set_slot(0, 36, helmet);
+    assert!(inv.click(36, 0, true).is_some());
+    inv.transaction(0, 1, true);
+    let w = inv.window.as_ref().unwrap();
+    assert_eq!(w.slots[5], helmet);
+    assert!(w.slots[36].is_none());
+    assert!(inv.click(5, 0, true).is_some());
+    inv.transaction(0, 2, true);
+    let w = inv.window.as_ref().unwrap();
+    assert_eq!(w.slots[9], helmet);
+    assert!(w.slots[5].is_none());
+
+    // An occupied armor slot makes an armor item fall back to the inventory.
+    inv.set_slot(
+        0,
+        5,
+        Some(ItemStack {
+            id: 298,
+            count: 1,
+            damage: 0,
+        }),
+    );
+    inv.set_slot(0, 9, helmet);
+    assert!(inv.click(9, 0, true).is_some());
+    inv.transaction(0, 3, true);
+    let w = inv.window.as_ref().unwrap();
+    assert!(w.slots[9].is_none());
+    assert_eq!(w.slots[36], helmet);
 }

@@ -117,10 +117,11 @@ fn pages_wrap_around() {
     let window = vec![None; 45];
     let ctx = context(Some((0, 4, &window)));
     let layout = Layout::new(&config, &ctx, 176);
-    // (427-176)/2+176+1 = 302 wide 124: six columns, eleven rows.
-    assert_eq!((layout.left, layout.width, layout.height), (302, 125, 200));
+    // (427-176)/2+176+1 = 302; the 12px edge margin leaves 113 wide and 176 high:
+    // six columns, nine rows.
+    assert_eq!((layout.left, layout.width, layout.height), (302, 113, 176));
     let per_page = layout.per_page(browser.items.len());
-    assert_eq!(per_page, 66);
+    assert_eq!(per_page, 54);
     let len = browser.items.len();
     browser.previous_page(&layout);
     assert_eq!(browser.index, len - len % per_page);
@@ -128,11 +129,14 @@ fn pages_wrap_around() {
     assert_eq!(browser.index, 0);
     browser.next_page(&layout);
     assert_eq!(browser.index, per_page);
-    // The columns start (125 % 18) / 2 in, a pixel up and left of the item.
-    assert_eq!(browser.hovered(&layout, [309, 20]), Some(per_page));
-    assert_eq!(browser.hovered(&layout, [308, 20]), None);
+    // The columns start inside the canvas by the leftover modulo, one pixel up and left.
+    let gap_x = (layout.width % 18) / 2;
+    let gap_y = (layout.height % 18) / 2;
+    let first = [layout.left + gap_x, layout.top + gap_y];
+    assert_eq!(browser.hovered(&layout, first), Some(per_page));
+    assert_eq!(browser.hovered(&layout, [layout.left, first[1]]), None);
     assert_eq!(
-        browser.hovered(&layout, [312 + 18, 22 + 18]),
+        browser.hovered(&layout, [first[0] + 26, first[1] + 25]),
         Some(per_page + 7)
     );
 }
@@ -146,7 +150,10 @@ fn cheat_clicks_give_and_trash() {
     let mut browser = ItemBrowser::new(&config);
     let window = vec![None; 45];
     let mut ctx = context(Some((0, 4, &window)));
-    ctx.mouse = [312, 22];
+    let layout = Layout::new(&config, &ctx, 176);
+    let (_, x, y, ..) = browser.slots(&layout)[0];
+    let first_slot = [x + 1, y + 1];
+    ctx.mouse = first_slot;
     let first = browser.items[0];
     assert_eq!(
         browser.press(&mut config, &ctx, 0),
@@ -175,14 +182,16 @@ fn cheat_clicks_give_and_trash() {
         browser.press(&mut config, &ctx, 1),
         [Effect::Chat("/i 17 1 1".into()), Effect::Pass]
     );
-    ctx.mouse = [312, 22];
+    ctx.mouse = first_slot;
     ctx.multiplayer = false;
     ctx.cursor = Some(ItemStack { count: 3, ..first });
     assert_eq!(
         browser.press(&mut config, &ctx, 1),
         [Effect::Cursor(Some(ItemStack { count: 2, ..first }))]
     );
-    ctx.mouse = [10, 228];
+    let layout = Layout::new(&config, &ctx, 176);
+    let trash = layout.trash.expect("singleplayer cheat overlay has a trash can");
+    ctx.mouse = [trash[0] + 1, trash[1] + 1];
     assert_eq!(
         browser.press(&mut config, &ctx, 1),
         [Effect::TrashOne(Some(ItemStack { count: 2, ..first }))]
@@ -199,7 +208,9 @@ fn cheat_clicks_give_and_trash() {
     ctx.cursor = None;
     // Delete ALL waits a second after deleting an item.
     assert_eq!(browser.press(&mut config, &ctx, 0), [Effect::Sound]);
-    ctx.mouse = [45, 5];
+    let layout = Layout::new(&config, &ctx, 176);
+    let rain = layout.cheats[2].expect("rain button");
+    ctx.mouse = [rain[0] + 5, rain[1] + 5];
     assert_eq!(
         browser.press(&mut config, &ctx, 0),
         [Effect::Sound, Effect::Rain]
@@ -218,9 +229,12 @@ fn hide_mode_toggles_ranges() {
     browser.items = items;
     let window = vec![None; 45];
     let mut ctx = context(Some((0, 4, &window)));
-    ctx.mouse = [312, 22];
+    let layout = Layout::new(&config, &ctx, 176);
+    let (_, x, y, ..) = browser.slots(&layout)[0];
+    let first = [x + 1, y + 1];
+    ctx.mouse = first;
     browser.press(&mut config, &ctx, 0);
-    ctx.mouse = [312 + 18 * 2, 22];
+    ctx.mouse = [first[0] + 18 * 2, first[1]];
     browser.release(&mut config, &ctx, 0);
     assert_eq!(
         &config.hidden[23..],
@@ -229,10 +243,10 @@ fn hide_mode_toggles_ranges() {
     assert!(browser.dirty);
     // Shift on a hidden wool shows it and every wool after it.
     ctx.shift = true;
-    ctx.mouse = [312 + 18, 22];
+    ctx.mouse = [first[0] + 18, first[1]];
     browser.press(&mut config, &ctx, 0);
     assert_eq!(&config.hidden[23..], [stack(35, 0)]);
-    ctx.mouse = [312, 22];
+    ctx.mouse = first;
     browser.press(&mut config, &ctx, 0);
     assert_eq!(config.hidden.len(), 23);
     browser.press(&mut config, &ctx, 0);

@@ -91,6 +91,7 @@ impl App {
             self.interaction.reset();
             self.feedback.clear();
             self.target = None;
+            self.touch_target = None;
         }
         if let Some(feet) = session.dismount_position.take() {
             self.player.teleport(feet);
@@ -337,6 +338,8 @@ impl App {
                 strafe: (axis(KeyCode::KeyA, KeyCode::KeyD) + self.pad.strafe).clamp(-1., 1.),
                 jump: self.pad.jump || movement_keys.contains(&KeyCode::Space),
                 sneak: self.sneaking(),
+                // Touch-only: desktop keyboard/mouse movement keeps vanilla behaviour.
+                auto_jump: self.gui.options.auto_jump && self.touch_active(),
             }
         } else {
             player::Input::default()
@@ -457,13 +460,24 @@ impl App {
         else {
             return Ok(());
         };
-        self.target = targeting::pick(
-            terrain,
-            self.remote.as_ref().map(|s| &s.entities),
-            self.camera.eye(),
-            self.camera.forward().as_dvec3(),
-            now,
-        );
+        // In Tap to Interact the finger is the pointer: no centre crosshair
+        // pick is computed, so a block at the screen centre is not outlined
+        // behind the player's back. The touch target takes over only while a
+        // finger is on the world.
+        let tap_touch = self.touch_active()
+            && self.gui.options.touch_mode == settings::TouchMode::Tap;
+        let camera_target = if tap_touch {
+            None
+        } else {
+            targeting::pick(
+                terrain,
+                self.remote.as_ref().map(|s| &s.entities),
+                self.camera.eye(),
+                self.camera.forward().as_dvec3(),
+                now,
+            )
+        };
+        self.target = self.touch_target.or(camera_target);
         let inventory = self
             .remote
             .as_ref()
@@ -720,13 +734,18 @@ impl App {
         Ok(())
     }
     pub(super) fn window_click(&mut self, button: u8) {
+        let shift = self.inventory_shift();
+        let button = if button == 0 && self.inventory_single() {
+            1
+        } else {
+            button
+        };
         if let Some(s) = &mut self.remote
             && let Some(w) = &s.inventory.window
         {
             let size = self.window.as_ref().map(|w| w.inner_size()).unwrap();
             let slot = hud::window_slot(w, self.cursor, (size.width, size.height));
-            s.inventory
-                .pointer_down(slot, button, self.gui.options.sneaking(&self.keys));
+            s.inventory.pointer_down(slot, button, shift);
             if let Err(e) = s.send_inventory_clicks() {
                 eprintln!("Container click failed: {e:#}");
             }

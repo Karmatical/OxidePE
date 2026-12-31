@@ -309,5 +309,174 @@ pub fn pick(
     target
 }
 
+/// Screen-space help for Tap to Interact. The finger is a coarse pointer, so
+/// an entity whose projected box lands within `radius` physical pixels of the
+/// touch point is accepted even when the exact finger ray misses its hitbox.
+/// Blocks still use the exact ray; entities are checked for reach and a clear
+/// line of sight to their centre so this cannot pick through walls.
+#[derive(Clone, Copy)]
+pub struct TouchAim<'a> {
+    pub pixel: [f32; 2],
+    pub radius: f32,
+    pub project: &'a dyn Fn(DVec3) -> Option<[f32; 2]>,
+}
+
+fn closest_on_box(point: DVec3, bb: BoundingBox) -> DVec3 {
+    DVec3::new(
+        point.x.clamp(bb.min.x, bb.max.x),
+        point.y.clamp(bb.min.y, bb.max.y),
+        point.z.clamp(bb.min.z, bb.max.z),
+    )
+}
+
+fn projected_distance(bb: BoundingBox, aim: &TouchAim<'_>) -> Option<f32> {
+    let (mut min_x, mut min_y) = (f32::INFINITY, f32::INFINITY);
+    let (mut max_x, mut max_y) = (f32::NEG_INFINITY, f32::NEG_INFINITY);
+    let mut seen = false;
+    for corner in 0..8 {
+        let p = DVec3::new(
+            if corner & 1 == 0 { bb.min.x } else { bb.max.x },
+            if corner & 2 == 0 { bb.min.y } else { bb.max.y },
+            if corner & 4 == 0 { bb.min.z } else { bb.max.z },
+        );
+        if let Some([x, y]) = (aim.project)(p) {
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+            seen = true;
+        }
+    }
+    if !seen {
+        return None;
+    }
+    let dx = if aim.pixel[0] < min_x {
+        min_x - aim.pixel[0]
+    } else if aim.pixel[0] > max_x {
+        aim.pixel[0] - max_x
+    } else {
+        0.
+    };
+    let dy = if aim.pixel[1] < min_y {
+        min_y - aim.pixel[1]
+    } else if aim.pixel[1] > max_y {
+        aim.pixel[1] - max_y
+    } else {
+        0.
+    };
+    Some(dx.hypot(dy))
+}
+
+/// `pick` for a touch point: an exact entity ray wins; otherwise the closest
+/// entity whose projected box is within `aim.radius` of the finger and that
+/// has reach and line of sight; otherwise the exact block hit (or None).
+pub fn pick_touch(
+    terrain: &Terrain,
+    entities: Option<&Entities>,
+    origin: DVec3,
+    direction: DVec3,
+    now: Instant,
+    aim: Option<TouchAim<'_>>,
+) -> Option<Target> {
+    let exact = pick(terrain, entities, origin, direction, now);
+    if matches!(exact, Some(Target::Entity(_))) {
+        return exact;
+    }
+    let (Some(aim), Some(entities)) = (aim, entities) else {
+        return exact;
+    };
+    let mut best: Option<(f32, f64, i32)> = None;
+    for (&id, entity) in &entities.tracked {
+        if entity.dying() || entities.own_id == Some(id) {
+            continue;
+        }
+        // Finger assist is for things you fight; dropped items, arrows,
+        // minecarts and paintings must not steal a tap aimed at the ground.
+        if !matches!(entity.kind, Kind::Mob(_) | Kind::Player(_)) {
+            continue;
+        }
+        let Some(bounds) = entity_bounds(&entity.kind, entity.byte(16), entity.transform(now).0) else {
+            continue;
+        };
+        let reach = origin.distance(closest_on_box(origin, bounds.inflate(DVec3::splat(0.1))));
+        if reach > ENTITY_REACH + 0.05 {
+            continue;
+        }
+        // Only override an exact block hit when the mob is actually nearer
+        // than that surface. Tapping soil beside a sheep therefore still
+        // places a block; tapping the mob or the ground just behind it (the
+        // ray lands farther than the mob) selects the mob.
+        if let Some(Target::Block(hit)) = exact
+            && reach >= hit.distance
+        {
+            continue;
+        }
+        let Some(screen) = projected_distance(bounds, &aim) else {
+            continue;
+        };
+        if screen > aim.radius {
+            continue;
+        }
+        let center = (bounds.min + bounds.max) * 0.5;
+        if let Some(hit) = trace(terrain, origin, center, false)
+            && hit.distance + 0.2 < origin.distance(center)
+        {
+            continue;
+        }
+        let replace = best.is_none_or(|(best_screen, best_reach, _)| {
+            screen < best_screen - 0.5
+                || ((screen - best_screen).abs() <= 0.5 && reach < best_reach)
+        });
+        if replace {
+            best = Some((screen, reach, id));
+        }
+    }
+    match best {
+        Some((_, _, id)) => Some(Target::Entity(id)),
+        None => exact,
+    }
+}
+
+/// Re-checks a target chosen by a held touch finger. A block must still be
+/// the same block and within reach; an entity must still exist, be within
+/// reach and visible. Dropping the target also drops the hold.
+pub fn valid_target(
+    terrain: &Terrain,
+    entities: Option<&Entities>,
+    origin: DVec3,
+    now: Instant,
+    target: Target,
+) -> Option<Target> {
+    match target {
+        Target::Block(hit) => {
+            if terrain.block_state(hit.pos) != hit.state {
+                return None;
+            }
+            (origin.distance(closest_on_box(origin, hit.bounds)) <= BLOCK_REACH + 0.05)
+                .then_some(Target::Block(hit))
+        }
+        Target::Entity(id) => {
+            let entities = entities?;
+            let entity = entities.tracked.get(&id)?;
+            if entity.dying() || entities.own_id == Some(id) {
+                return None;
+            }
+            let bounds = entity_bounds(&entity.kind, entity.byte(16), entity.transform(now).0)?;
+            if origin.distance(closest_on_box(origin, bounds.inflate(DVec3::splat(0.1))))
+                > ENTITY_REACH + 0.05
+            {
+                return None;
+            }
+            let center = (bounds.min + bounds.max) * 0.5;
+            if let Some(hit) = trace(terrain, origin, center, false)
+                && hit.distance + 0.2 < origin.distance(center)
+            {
+                return None;
+            }
+            Some(Target::Entity(id))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
