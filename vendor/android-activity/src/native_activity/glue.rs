@@ -332,7 +332,17 @@ impl Drop for WaitableNativeActivityState {
         log::info!("WaitableNativeActivityState::drop!");
         unsafe {
             let mut guard = self.mutex.lock().unwrap();
-            guard.detach_input_queue_from_looper();
+            // After onDestroy (or once the native thread has stopped) the
+            // Android-side InputQueue may already be freed; calling
+            // AInputQueue_detachLooper on it crashes with SIGSEGV/MTE when a
+            // new NativeActivity replaces the old static AndroidApp in the
+            // same process. Only detach a queue that is still live and owned
+            // by a running native thread.
+            if !guard.destroyed && guard.thread_state == NativeThreadState::Running {
+                guard.detach_input_queue_from_looper();
+            }
+            guard.input_queue = ptr::null_mut();
+            guard.pending_input_queue = ptr::null_mut();
         }
     }
 }
@@ -416,6 +426,15 @@ impl WaitableNativeActivityState {
             // native method (`unloadNativeCode`) which will `delete` the
             // `ANativeActivity` instance.
             guard.activity = ptr::null_mut();
+
+            // Do not rely on onInputQueueDestroyed having cleared this: the
+            // callback may race with the native thread stopping, or may not
+            // run before onDestroy. The queue belongs to the destroyed
+            // NativeActivity now, so drop our pointer before ANativeActivity
+            // is freed. A later drop of the old AndroidApp must never pass
+            // this pointer to AInputQueue_detachLooper.
+            guard.input_queue = ptr::null_mut();
+            guard.pending_input_queue = ptr::null_mut();
         }
     }
 
@@ -486,6 +505,13 @@ impl WaitableNativeActivityState {
             && guard.input_queue != guard.pending_input_queue
         {
             guard = self.cond.wait(guard).unwrap();
+        }
+        // The native thread can stop between queueing InputQueueChanged and
+        // processing it. In that case the loop exits with the pending update
+        // never applied; adopt it here so a pending null from
+        // onInputQueueDestroyed cannot leave input_queue dangling.
+        if guard.thread_state != NativeThreadState::Running {
+            guard.input_queue = guard.pending_input_queue;
         }
         guard.pending_input_queue = ptr::null_mut();
     }
