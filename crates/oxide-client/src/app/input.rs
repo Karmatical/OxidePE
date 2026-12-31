@@ -83,8 +83,12 @@ impl App {
         if self.gui.release_slider() {
             self.persist_options();
         }
+        let single = self.inventory_single();
         if let Some(s) = &mut self.remote {
             s.inventory.pointer_up(0);
+            if single {
+                s.inventory.pointer_up(1);
+            }
             if let Err(e) = s.send_inventory_clicks() {
                 eprintln!("Container click failed: {e:#}");
             }

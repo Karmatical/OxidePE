@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// OxidePE Android port revision shown on the title screen.
+const REVISION: &str = "13";
+
+
 impl Gui {
     /// A GuiTextField: A0A0A0 round black, the text in E0E0E0 with the cursor blinking.
     fn text_field(&self, b: &mut Builder<'_>, x: f32, y: f32, text: &str, focused: bool) {
@@ -505,7 +509,9 @@ impl Gui {
         }
         let version = concat!("[OxidePE] v", env!("CARGO_PKG_VERSION"), " - PE (", env!("PE_VERSION"), ")");
         let copyright = "Not affiliated with Mojang AB";
+        let revision = format!("Revision {REVISION}");
         b.text("Minecraft Beta 1.7.3", 2., 2., [0.5; 3]);
+        b.text(&revision, w - b.width(&revision) - 2., 2., [0.75, 0.75, 0.75]);
         b.text(version, 2., h - 10., [0.5; 3]);
         b.text(copyright, w - b.width(copyright) - 2., h - 10., [1.; 3]);
     }

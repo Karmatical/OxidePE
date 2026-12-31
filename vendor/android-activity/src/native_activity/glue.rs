@@ -469,6 +469,17 @@ impl WaitableNativeActivityState {
             "InputQueue update clash"
         );
 
+        // If the native thread is not running (before it starts, or after it
+        // has stopped following finish()), nobody will process the pending
+        // InputQueueChanged command. Update the stored pointer directly so an
+        // onInputQueueDestroyed(null) clears it instead of leaving a dangling
+        // AInputQueue that WaitableNativeActivityState::drop would later pass
+        // to AInputQueue_detachLooper (SIGSEGV/MTE crash on next activity).
+        if guard.thread_state != NativeThreadState::Running {
+            guard.input_queue = input_queue;
+            guard.pending_input_queue = ptr::null_mut();
+            return;
+        }
         guard.pending_input_queue = input_queue;
         guard.write_cmd(AppCmd::InputQueueChanged);
         while guard.thread_state == NativeThreadState::Running

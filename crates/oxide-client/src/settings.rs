@@ -424,7 +424,7 @@ pub fn valid_username(name: &str) -> bool {
 }
 
 /// Number of touch-layout controls: the original eight plus Drop, Shift and Close.
-pub const TOUCH_CONTROLS: usize = 12;
+pub const TOUCH_CONTROLS: usize = 13;
 /// Index of the minimap in the saved touch layout offsets.
 pub const MINIMAP_TOUCH_CONTROL: usize = 11;
 /// Camera-drag sensitivity spans 0.00..=2.00. 1.00 was the old maximum and is

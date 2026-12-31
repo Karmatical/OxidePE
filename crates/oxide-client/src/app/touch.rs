@@ -35,6 +35,9 @@ enum Button {
     /// Quick-transfer modifier for container taps (the desktop Shift click),
     /// fixed on the left side while a container is open.
     Shift,
+    /// Right-click modifier for container taps: while held, a tap places or
+    /// takes one item (and long-hold/split behaves like a right click).
+    Single,
     /// Closes a container / inventory window; like Pause, but its own control
     /// so its default sits below the top-left HowManyItems buttons.
     Close,
@@ -208,6 +211,12 @@ impl Layout {
             buttons.push((Button::Close, [edge, close_y, top[0], top[1]]));
             let y = (height / 2. - 32. * unit).max(close_y + top[1] + gap);
             buttons.push((Button::Shift, [edge, y, 64. * unit, 64. * unit]));
+            // Diagonal to Shift (down and right, below the centered container
+            // panel) so a right thumb can hold Single while the left taps slots.
+            buttons.push((
+                Button::Single,
+                [edge + 128. * unit, y + 128. * unit, 64. * unit, 64. * unit],
+            ));
         }
         let mut stick_home = [edge + (STICK_RADIUS + 16.) * unit, floor - 64. * unit];
         // The editor saves offsets in GUI pixels, the same units the menus draw in.
@@ -232,6 +241,7 @@ impl Layout {
                 Button::Drop => 8,
                 Button::Shift => 9,
                 Button::Close => 10,
+                Button::Single => 12,
             };
             shift(rect, offsets.get(index).copied());
         }
@@ -924,7 +934,7 @@ impl App {
                     self.touch.shift_toggled = !self.touch.shift_toggled;
                 }
             }
-            Button::Chat => {}
+            Button::Single | Button::Chat => {}
         }
     }
 
@@ -950,6 +960,7 @@ impl App {
             | Button::Chat
             | Button::Drop
             | Button::Shift
+            | Button::Single
             | Button::Close => {}
         }
     }
@@ -979,6 +990,14 @@ impl App {
                 .any(|finger| matches!(finger, Finger::Button { button: Button::Shift, .. })),
             crate::settings::ShiftMode::Toggle => self.touch.shift_toggled,
         }
+    }
+
+    /// Whether the touch Single (right-click) modifier is currently held.
+    pub(super) fn touch_single_active(&self) -> bool {
+        self.touch
+            .fingers
+            .values()
+            .any(|finger| matches!(finger, Finger::Button { button: Button::Single, .. }))
     }
 
     /// Drop every held touch and movement key, e.g. when Android pauses or the
@@ -1113,6 +1132,7 @@ impl App {
                 Button::Chat => "Chat",
                 Button::Drop => "",
                 Button::Shift => "Shift",
+                Button::Single => "Single",
             };
             panel(&mut b, gui(rect), lit, label);
         }

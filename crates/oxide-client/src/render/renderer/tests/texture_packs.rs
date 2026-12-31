@@ -113,7 +113,7 @@ fn purebdcraft_pack_round_trip() -> Result<()> {
     assert_eq!(atlas.skins[33].dimensions(), (4096, 4096));
     assert_eq!(atlas.skins[34].dimensions(), (2048, 2048));
     assert_eq!(atlas.skins[0].width(), 1024);
-    assert_eq!(atlas.ui.layers[2].width(), 2048);
+    assert_eq!(atlas.ui.layers[2].width(), crate::assets::MAX_UI_SIDE);
     assert_eq!(atlas.animations.len(), 6);
     let terrain = crate::terrain::Terrain::empty();
     let camera = Camera::new(&terrain);

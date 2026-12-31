@@ -150,13 +150,13 @@ pub(super) fn buttons(gui: &Gui, w: f32, h: f32) -> Vec<Button> {
 /// default layers push the logo at 24 and touchgui at 25). Sampling
 /// layer 26 would run past the array.
 pub(super) const TOUCH_GUI_LAYER: u32 = 25;
-/// `(hover_y, idle_y)` in the atlas for Multiplayer, Single-player and Options.
+/// `(hover_y, idle_y)` in the atlas for Multiplayer, Singleplayer and Options.
 pub(super) const MAIN_MENU_CELLS: [(f32, f32); 3] =
     [(176., 176.), (101., 101.), (26., 26.)];
 
 fn main_menu_buttons(add: &mut Add<'_>, w: f32, h: f32) {
     let (labels, actions) = (
-        ["Multiplayer", "Single-player", "Options"],
+        ["Multiplayer", "Singleplayer", "Options"],
         [Action::Multiplayer, Action::Singleplayer, Action::Options],
     );
     // Each cell is 74 wide by 75 tall in the atlas; the quad height is the
@@ -485,7 +485,7 @@ fn pause_buttons(gui: &Gui, add: &mut Add<'_>, w: f32, h: f32) {
 
 /// The controls the layout editor moves: the gameplay buttons, the stick,
 /// Chat, then Drop and Shift (which are visible only in their own screens).
-pub(super) const EDITOR_CONTROLS: [&str; 12] = [
+pub(super) const EDITOR_CONTROLS: [&str; 13] = [
     "Jump",
     "Sneak",
     "Mine",
@@ -498,6 +498,7 @@ pub(super) const EDITOR_CONTROLS: [&str; 12] = [
     "Shift",
     "Close",
     "Minimap",
+    "Single",
 ];
 
 /// Whether a control belongs to the layout editor's current view. Tap to
@@ -522,8 +523,8 @@ pub(super) fn editor_visible(
         return false;
     }
     match view {
-        LayoutView::Gameplay => index != 9 && index != 10,
-        LayoutView::Inventory => index == 9 || index == 10,
+        LayoutView::Gameplay => !matches!(index, 9 | 10 | 12),
+        LayoutView::Inventory => matches!(index, 9 | 10 | 12),
         LayoutView::Zone | LayoutView::Minimap => false,
     }
 }
@@ -582,6 +583,7 @@ pub(super) fn editor_rects(
     let radius = (size + gap) / std::f32::consts::SQRT_2;
     let (cx, cy) = (width - edge - size / 2. - radius, floor - size / 2. - radius);
     let at = |dx: f32, dy: f32| [cx + dx - size / 2., cy + dy - size / 2., size, size];
+    let shift_y = (height / 2. - 32.).max(edge + top[1] + 2. * gap + top[1]);
     let mut rects = [
         at(0., radius),
         at(radius, 0.),
@@ -596,15 +598,12 @@ pub(super) fn editor_rects(
         // Drop (top-right, gameplay only).
         [width - edge - 48., edge, 48., 48.],
         // Shift (left) and Close (below the top-left options): containers only.
-        [
-            edge,
-            (height / 2. - 32.).max(edge + top[1] + 2. * gap + top[1]),
-            64.,
-            64.,
-        ],
+        [edge, shift_y, 64., 64.],
         [edge, edge + top[1] + gap, top[0], top[1]],
         // Minimap: its own editor view, based on the top-right default.
         [width - 5. - 64., 5., 64., 64.],
+        // Single: diagonal down-right of Shift, containers only.
+        [edge + 128., shift_y + 128., 64., 64.],
     ];
     for (rect, offset) in rects.iter_mut().zip(offsets) {
         rect[0] += offset[0];

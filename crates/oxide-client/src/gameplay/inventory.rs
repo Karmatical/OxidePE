@@ -35,6 +35,9 @@ struct PendingClick {
 struct Drag {
     button: u8,
     slots: Vec<i16>,
+    /// Left-button drag over several slots: split the carried stack evenly
+    /// (Java quick-craft type 0). The first click is deferred until release.
+    distribute: bool,
 }
 pub struct Inventory {
     player_server_crafting_grid: Option<Vec<Option<ItemStack>>>,
@@ -171,11 +174,33 @@ impl Inventory {
                 self.last_pickup_click = Some((slot, now, item));
             }
         }
+        // Java left-drag over several slots splits the carried stack evenly.
+        // Wait for release before deciding between an ordinary click and a
+        // drag; dragging never changes the stack until the button comes up.
+        if button == 0
+            && !shift
+            && slot >= 0
+            && self.cursor.is_some()
+            && let Some(w) = &self.window
+            && let Ok(index) = usize::try_from(slot)
+            && index < w.slots.len()
+            && let Some(held) = self.cursor
+            && slot_accepts(w.kind, index, Some(held))
+            && w.slots[index].is_none_or(|s| crate::item_names::same_kind(s, held))
+        {
+            self.drag = Some(Drag {
+                button: 0,
+                slots: vec![slot],
+                distribute: true,
+            });
+            return;
+        }
         // Beta ordinary clicks occur on mouse-down. Right-drag painting is a
         // Oxide extension, encoded as ordinary right clicks on first entry.
         self.drag = (button == 1 && self.cursor.is_some() && slot >= 0 && !shift).then(|| Drag {
-            button,
+            button: 1,
             slots: vec![slot],
+            distribute: false,
         });
         if self.queued_clicks.len() < 256 {
             self.queued_clicks.push_back((slot, button, shift));
@@ -261,6 +286,24 @@ impl Inventory {
         if slot < 0 || drag.slots.contains(&slot) {
             return;
         }
+        if drag.distribute {
+            let (Some(held), Some(w)) = (self.cursor, &self.window) else {
+                return;
+            };
+            let index = slot as usize;
+            // Java only adds while the stack has more items than the slots
+            // collected so far, so every visited slot gets at least one.
+            if drag.slots.len() >= usize::from(held.count)
+                || index >= w.slots.len()
+                || !slot_accepts(w.kind, index, Some(held))
+                || w.slots[index]
+                    .is_some_and(|s| !crate::item_names::same_kind(s, held))
+            {
+                return;
+            }
+            drag.slots.push(slot);
+            return;
+        }
         drag.slots.push(slot);
         let (Some(held), Some(w)) = (self.cursor, &self.window) else {
             return;
@@ -278,8 +321,76 @@ impl Inventory {
         }
     }
     pub fn pointer_up(&mut self, button: u8) {
-        if self.drag.as_ref().is_some_and(|d| d.button == button) {
-            self.drag = None;
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        if drag.button != button {
+            self.drag = Some(drag);
+            return;
+        }
+        if drag.distribute {
+            self.finish_drag_split(&drag.slots);
+        }
+    }
+    /// Java quick-craft even split: each dragged slot gets floor(count / slots);
+    /// the remainder stays on the cursor. Ordinary right clicks place one item
+    /// at a time, so the same result works over the Beta protocol and servers.
+    fn finish_drag_split(&mut self, slots: &[i16]) {
+        let Some(first) = slots.first().copied() else {
+            return;
+        };
+        if slots.len() == 1 {
+            if let Some(packet) = self.click(first, 0, false) {
+                self.retry_packets.push_back(packet);
+            }
+            return;
+        }
+        let Some(held) = self.cursor else {
+            return;
+        };
+        let per = usize::from(held.count) / slots.len();
+        if per == 0 {
+            if let Some(packet) = self.click(first, 0, false) {
+                self.retry_packets.push_back(packet);
+            }
+            return;
+        }
+        for &slot in slots {
+            if self.cursor.is_none() || self.pending_clicks.len() >= 128 {
+                break;
+            }
+            let Some(w) = &self.window else {
+                break;
+            };
+            let Ok(index) = usize::try_from(slot) else {
+                continue;
+            };
+            let Some(current) = w.slots.get(index) else {
+                continue;
+            };
+            let Some(carried) = self.cursor else {
+                break;
+            };
+            if !slot_accepts(w.kind, index, Some(carried)) {
+                continue;
+            }
+            let room = match current {
+                None => slot_limit(w.kind, index, carried.id),
+                Some(existing) if crate::item_names::same_kind(*existing, carried) => {
+                    slot_limit(w.kind, index, carried.id).saturating_sub(existing.count)
+                }
+                Some(_) => 0,
+            };
+            let take = per.min(usize::from(room));
+            for _ in 0..take {
+                if self.pending_clicks.len() >= 128 {
+                    break;
+                }
+                let Some(packet) = self.click(slot, 1, false) else {
+                    break;
+                };
+                self.retry_packets.push_back(packet);
+            }
         }
     }
     pub fn retry_click(&mut self, packet: Vec<u8>) {
@@ -364,7 +475,19 @@ impl Inventory {
                 original
             } else if shift {
                 let mut moving = original?;
-                let range = if matches!(w.kind, 1 | 2 | 4) && index >= w.top_slots {
+                // InventoryMenu.quickMoveStack on the player window: an armor
+                // piece from the inventory/hotbar goes straight into its own
+                // empty armor slot first; an armor slot moves out to the main
+                // inventory (slots 9..36) before the hotbar.
+                let armor_target = (w.kind == 4 && !(5..9).contains(&index))
+                    .then(|| armor_slot(moving.id))
+                    .flatten()
+                    .filter(|&slot| slot < after.len() && after[slot].is_none());
+                let range = if let Some(slot) = armor_target {
+                    slot..slot + 1
+                } else if w.kind == 4 && (5..9).contains(&index) {
+                    w.top_slots..after.len()
+                } else if matches!(w.kind, 1 | 2 | 4) && index >= w.top_slots {
                     if index < w.top_slots + 27 {
                         w.top_slots + 27..w.top_slots + 36
                     } else {

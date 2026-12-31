@@ -381,6 +381,19 @@ impl App {
         }
     }
 
+    /// Touch Single modifier: while held, container taps act as right clicks
+    /// (place one item, take half a stack). Desktop uses the real right button.
+    pub(super) fn inventory_single(&self) -> bool {
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        {
+            self.touch_single_active()
+        }
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        {
+            false
+        }
+    }
+
     /// Whether Android has moved the app to the background.
     pub(super) fn backgrounded(&self) -> bool {
         #[cfg(target_os = "android")]

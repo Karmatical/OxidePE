@@ -735,6 +735,11 @@ impl App {
     }
     pub(super) fn window_click(&mut self, button: u8) {
         let shift = self.inventory_shift();
+        let button = if button == 0 && self.inventory_single() {
+            1
+        } else {
+            button
+        };
         if let Some(s) = &mut self.remote
             && let Some(w) = &s.inventory.window
         {

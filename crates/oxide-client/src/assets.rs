@@ -28,6 +28,20 @@ pub struct Atlas {
     pub missing_textures: bool,
 }
 
+/// Largest edge allowed for any layer of the UI texture array.
+///
+/// All UI layers must be resized to one common square before they are uploaded
+/// as a texture array. Without a ceiling, a single oversized HD UI image (for
+/// example a 1936x1936 title/mclogo.png in a Beta pack) makes every layer that
+/// size: 32 CPU layers plus 33 GPU layers at 1936x1936 need about 929 MB and
+/// can kill the app on Android. The UI grid is logically 256x256, so 512 (2x
+/// vanilla) on Android and 1024 (4x) elsewhere keeps HD UI packs while bounding
+/// the array.
+#[cfg(target_os = "android")]
+pub(crate) const MAX_UI_SIDE: u32 = 512;
+#[cfg(not(target_os = "android"))]
+pub(crate) const MAX_UI_SIDE: u32 = 1024;
+
 pub(crate) const UI_FILES: [&str; 24] = [
     "gui/gui.png",
     "gui/icons.png",
@@ -346,7 +360,7 @@ impl UiAssets {
             .map(|p| p.width().max(p.height()))
             .max()
             .unwrap_or(256)
-            .max(256);
+            .clamp(256, MAX_UI_SIDE);
         for pixels in &mut self.layers {
             if pixels.dimensions() != (side, side) {
                 *pixels = image::imageops::resize(
@@ -421,6 +435,15 @@ impl UiAssets {
             11 => self.cloud_size = [pixels.width(), pixels.height()],
             _ => {}
         }
+        // Cap each layer while loading, not only in normalize: packs with many
+        // oversized UI images must not accumulate hundreds of megabytes first.
+        let (width, height) = pixels.dimensions();
+        let side = width.max(height).min(MAX_UI_SIDE);
+        let pixels = if pixels.dimensions() == (side, side) {
+            pixels
+        } else {
+            image::imageops::resize(&pixels, side, side, image::imageops::FilterType::Nearest)
+        };
         self.layers[index] = pixels;
         if index == 3 {
             let image = image::imageops::resize(

@@ -398,3 +398,76 @@ fn pack_text_reads_windows_section_signs() {
     assert_eq!(pack_text(b"\xa73Blue \xa7rplain"), "§3Blue §rplain");
     assert_eq!(pack_text("§eUTF-8 é".as_bytes()), "§eUTF-8 é");
 }
+#[test]
+fn oversized_ui_layers_are_capped_without_changing_framing() -> Result<()> {
+    let mut logo = RgbaImage::from_pixel(1936, 1936, Rgba([0, 0, 0, 0]));
+    for y in 0..700 {
+        for x in 0..1150 {
+            logo.put_pixel(x, y, Rgba([220, 40, 60, 255]));
+        }
+    }
+    let mut atlas = Atlas::preview();
+    atlas.apply_images(|name| {
+        Ok(match name {
+            "title/mclogo.png" => Some(logo.clone()),
+            "gui/gui.png" => Some(RgbaImage::from_pixel(2048, 2048, Rgba([1, 2, 3, 255]))),
+            _ => None,
+        })
+    })?;
+    atlas.ui.normalize();
+    let side = MAX_UI_SIDE;
+    assert_eq!(atlas.ui.layers[5].width(), side);
+    assert!(
+        atlas
+            .ui
+            .layers
+            .iter()
+            .all(|layer| layer.dimensions() == (side, side))
+    );
+    // The visible top-left logo band stays in the same fractional region.
+    let logo = &atlas.ui.layers[5];
+    assert_eq!(logo.get_pixel(0, 0)[3], 255);
+    assert_eq!(logo.get_pixel(side - 1, side - 1)[3], 0);
+    let edge_x = (1150 * side / 1936).min(side - 1);
+    let edge_y = (700 * side / 1936).min(side - 1);
+    assert_eq!(logo.get_pixel(edge_x * 3 / 4, edge_y * 3 / 4)[3], 255);
+    assert_eq!(logo.get_pixel(edge_x + 10, edge_y + 10)[3], 0);
+    Ok(())
+}
+
+#[test]
+fn oversized_ui_pack_loads_at_the_cap() -> Result<()> {
+    let root = test_root("oversized-ui")?;
+    let path = root.join("bare-alpha-like.zip");
+    let mut logo = RgbaImage::from_pixel(1936, 1936, Rgba([0, 0, 0, 0]));
+    for y in 0..700 {
+        for x in 0..1150 {
+            logo.put_pixel(x, y, Rgba([30, 160, 220, 255]));
+        }
+    }
+    synthetic_zip(
+        &path,
+        &[
+            ("pack.txt", b"oversized UI fixture\r\nby test".to_vec()),
+            (
+                "terrain.png",
+                png(&RgbaImage::from_pixel(256, 256, Rgba([90, 90, 90, 255])))?,
+            ),
+            ("title/mclogo.png", png(&logo)?),
+        ],
+    )?;
+    let atlas = Atlas::preview().with_pack(&path)?;
+    let side = atlas.ui.layers[0].width();
+    assert_eq!(side, MAX_UI_SIDE);
+    assert!(
+        atlas
+            .ui
+            .layers
+            .iter()
+            .all(|layer| layer.dimensions() == (side, side))
+    );
+    assert_eq!(atlas.ui.layers[5].get_pixel(0, 0)[3], 255);
+    assert_eq!(atlas.ui.layers[5].get_pixel(side - 1, side - 1)[3], 0);
+    let _ = fs::remove_dir_all(root);
+    Ok(())
+}
